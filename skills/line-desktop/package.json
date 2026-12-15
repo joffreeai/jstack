@@ -1,0 +1,17 @@
+{
+  "name": "line-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent skill that drives the LINE desktop app on macOS: guard, open chats, send text and files, add friends, read messages",
+  "type": "module",
+  "bin": {
+    "line-desktop": "bin/line-desktop"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "check": "node --check bin/line-desktop && for f in lib/*.js lib/*/*.js; do node --check \"$f\" || exit 1; done"
+  }
+}

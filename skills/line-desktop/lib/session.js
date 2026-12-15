@@ -1,0 +1,91 @@
+import { dialogError } from './chat.js';
+import { LineError } from './errors.js';
+import { decideGuard, onlyAsleep } from './guard.js';
+import { acquireUiLock, readLease, writeLease } from './state.js';
+
+// One command's hold on LINE: the UI lock, the guard, LINE in front, and a check before
+// every click or key that the user has not come back. end() puts the previous app back in front.
+
+export class Session {
+  constructor(ctx, { command, minIdle = 60, wake = false, stay = false } = {}) {
+    this.ctx = ctx;
+    this.ui = ctx.ui;
+    this.command = command;
+    this.minIdle = minIdle;
+    this.wake = wake;
+    this.stay = stay;
+    this.lock = null;
+    this.front = null;
+    this.frontRestored = null;
+  }
+
+  decide(probe) {
+    return decideGuard(probe, { minIdle: this.minIdle, lease: readLease(this.ctx.stateDir) });
+  }
+
+  refuse(decision, prefix = '') {
+    const p = decision.problems[0];
+    return new LineError(p.code, `${prefix}${p.message}`, { problems: decision.problems });
+  }
+
+  begin() {
+    this.lock = acquireUiLock({ dir: this.ctx.stateDir, command: this.command });
+    try {
+      let probe = this.ui.probe();
+      let decision = this.decide(probe);
+      if (this.wake && onlyAsleep(decision)) {
+        this.ui.wakeDisplay();
+        this.noteInput(this.ctx.now());
+        this.ctx.sleep(1500);
+        probe = this.ui.probe();
+        decision = this.decide(probe);
+      }
+      if (!decision.ok) throw this.refuse(decision);
+      this.front = probe.frontmost ?? null;
+      this.screenRecording = Boolean(probe.screenRecording);
+      this.ui.canOcr = this.screenRecording;
+      this.ui.holdDisplay();
+      this.ui.hooks = {
+        beforeInput: () => this.checkpoint(),
+        afterInput: (t) => this.noteInput(t),
+      };
+      this.ui.activateLine(probe.line.pid);
+
+      // Never start on top of something LINE is already asking: a dialog or a file picker.
+      const windows = this.ui.windows();
+      const modal = windows.find((w) => w.modal);
+      if (modal) throw dialogError([modal.title ?? '', ...this.ui.windowTexts(modal.index).texts]);
+      if (windows.some((w) => w.sheets > 0)) {
+        throw new LineError('PICKER_ALREADY_OPEN', 'a file picker or sheet is open in LINE');
+      }
+      this.windowsAtStart = windows;
+      return this;
+    } catch (e) {
+      this.end();
+      throw e;
+    }
+  }
+
+  // Before every click or key: still unlocked, display on, and no input but ours.
+  checkpoint() {
+    const decision = this.decide(this.ui.probe());
+    if (!decision.ok) throw this.refuse(decision, 'stopped before the next click or key: ');
+  }
+
+  noteInput(at) {
+    writeLease({ lastOwnInputAt: typeof at === 'number' ? at : this.ctx.now() }, this.ctx.stateDir);
+  }
+
+  end() {
+    if (this.front && !this.stay) {
+      try {
+        this.frontRestored = this.ui.restoreFront(this.front);
+      } catch {
+        this.frontRestored = false;
+      }
+    }
+    this.ui.hooks = { beforeInput() {}, afterInput() {} };
+    this.lock?.release();
+    this.lock = null;
+  }
+}
