@@ -23,10 +23,11 @@ function capture() {
   return { stream, json: () => JSON.parse(text) };
 }
 
-test('the unverified paths: send-files --via picker and add-friend past the popup', () => {
+test('the unverified paths: send-files --via picker, and add-friend past the popup for a personal account', () => {
   // The profile popup's Chats button passed run 5 and Save chat run 6 (15 Nov 2026); send-files
-  // by drag and drop passed run 10 (16 Nov 2026).
-  assert.deepEqual(Object.keys(UNVERIFIED).sort(), ['addFriend', 'sendFilesPicker']);
+  // by drag and drop passed run 10 (16 Nov 2026); add-friend for official accounts, run 12 (26
+  // Dec 2026).
+  assert.deepEqual(Object.keys(UNVERIFIED).sort(), ['addPersonalFriend', 'sendFilesPicker']);
   assert.match(UNVERIFIED.sendFilesPicker, /--via picker/);
 });
 

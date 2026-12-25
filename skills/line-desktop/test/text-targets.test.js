@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { idToUrl, linkToUrl, parseTarget, targetLabel } from '../lib/targets.js';
+import { idToUrl, isOfficialAccount, linkToUrl, parseTarget, targetLabel } from '../lib/targets.js';
 import { compareText, normalizeText, titleMatches } from '../lib/text.js';
 
 test('normalizeText: line endings, composition and outer whitespace only', () => {
@@ -43,6 +43,14 @@ test('friend links: line://, https://line.me/ti/p/ and /R/ti/p/, with %40', () =
   assert.throws(() => linkToUrl('https://lin.ee/abc'), { code: 'LINK_UNSUPPORTED' });
   assert.throws(() => linkToUrl('https://example.com/ti/p/@x'), { code: 'LINK_UNSUPPORTED' });
   assert.throws(() => linkToUrl('line://ti/p/a%2Fb'), { code: 'LINK_UNSUPPORTED' });
+});
+
+test('isOfficialAccount: only an ID that starts with @; a link with a token may lead to a person', () => {
+  assert.equal(isOfficialAccount(parseTarget({ id: '@shop123' })), true);
+  assert.equal(isOfficialAccount(parseTarget({ link: 'https://line.me/R/ti/p/%40shop123' })), true);
+  assert.equal(isOfficialAccount(parseTarget({ id: 'some.user' })), false);
+  assert.equal(isOfficialAccount(parseTarget({ link: 'https://line.me/ti/p/AbCdEf12' })), false);
+  assert.equal(isOfficialAccount(parseTarget({ chat: '@shop123' })), false);
 });
 
 test('parseTarget takes exactly one of --chat, --id, --link', () => {

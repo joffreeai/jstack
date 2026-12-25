@@ -1,10 +1,10 @@
-import { classifyWindows, closeLeftoverPopup, dialogError } from '../chat.js';
+import { classifyWindows, closeLeftoverPopup, dialogError, focusPopup, pressWindowButton } from '../chat.js';
 import { LineError } from '../errors.js';
 import { requireVerified } from '../experimental.js';
-import { parseTarget } from '../targets.js';
+import { isOfficialAccount, parseTarget } from '../targets.js';
 import { waitUntil } from '../time.js';
 import { FRIEND_POPUP_TITLES, TEXT } from '../ui-map.js';
-import { prepareSend, runAttempt, withSession } from './common.js';
+import { definitelyNotPosted, prepareSend, runAttempt, withSession } from './common.js';
 
 // What LINE shows after a friend link opens: the popup, a chat (already a friend) or a dialog.
 function waitForLinkOutcome(ctx, before) {
@@ -20,12 +20,20 @@ function waitForLinkOutcome(ctx, before) {
   );
 }
 
+// Press the popup's Add: on the word itself (accessibility, else read from the screen), or on
+// LINE's green when no word was read. The colour alone is not enough: an external wide-gamut
+// screen shifted it past its tolerance (25 Dec 2026).
+function pressAdd(ctx, popup, session) {
+  const method = pressWindowButton(ctx, popup, TEXT.addButton);
+  return method ? { method } : ctx.ui.pressAdd(popup.index, { screenRecording: session.screenRecording });
+}
+
 // Add a friend by LINE ID or link. --until-popup stops at the Friend search popup and
 // closes it (nothing is added). A CAPTCHA stops everything: it is never solved here.
 export function addFriendCommand(ctx, opts) {
   if (opts.chat) throw new LineError('USAGE', 'add-friend takes --id or --link, not --chat');
   const target = parseTarget(opts);
-  if (!opts.untilPopup) requireVerified(opts, 'addFriend');
+  if (!opts.untilPopup && !isOfficialAccount(target)) requireVerified(opts, 'addPersonalFriend');
   const job = opts.untilPopup
     ? { dryRun: true }
     : prepareSend(ctx, opts, 'add-friend', { target: target.url, profile: opts.profile ?? null }, { profile: opts.profile ?? null });
@@ -68,9 +76,16 @@ export function addFriendCommand(ctx, opts) {
         return { ok: true, status: 'stopped-at-popup', popup: seen };
       }
 
+      focusPopup(ctx, popup);
       session.checkpoint();
       attempt.commit('add');
-      const pressed = ui.pressAdd(popup.index, { screenRecording: session.screenRecording });
+      let pressed;
+      try {
+        pressed = pressAdd(ctx, popup, session);
+      } catch (e) {
+        if (definitelyNotPosted(e) || e.code === 'ADD_BUTTON_NOT_FOUND') attempt.rollback();
+        throw e;
+      }
       ctx.sleep(2500);
 
       // What came next: the popup closed (added), a CAPTCHA, a limit, or the profile question.
@@ -81,7 +96,9 @@ export function addFriendCommand(ctx, opts) {
         if (now.textFields > (seen.textFields ?? 0) || TEXT.captcha.test(words)) {
           throw new LineError('CAPTCHA', 'LINE asks for a CAPTCHA after Add; left open for the user', { popup: now });
         }
-        if (TEXT.limit.test(words)) throw new LineError('RATE_LIMIT', 'LINE reports a friend-add limit', { popup: now });
+        // Only what Add made appear: an account's own name may hold the word "Limited".
+        const fresh = [...now.texts, ...now.buttons].filter((t) => ![...seen.texts, ...seen.buttons].includes(t));
+        if (TEXT.limit.test(fresh.join(' \n '))) throw new LineError('RATE_LIMIT', 'LINE reports a friend-add limit', { popup: now });
       }
       const profileDialog = after.dialogs.find((d) => TEXT.selectProfile.test([d.title ?? '', ...ui.windowTexts(d.index).texts].join(' ')));
       if (profileDialog) {

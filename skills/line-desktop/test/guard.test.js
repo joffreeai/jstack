@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { guardCommand } from '../lib/commands/guard.js';
 import { decideGuard, idleSatisfied, onlyAsleep, worthWaiting } from '../lib/guard.js';
+import { Session } from '../lib/session.js';
 import { readLease } from '../lib/state.js';
 import { FakeUI, awakeProbe, makeCtx } from './helpers/fake-ui.js';
 
@@ -55,6 +56,69 @@ test('the screen saver counts as a sleeping display', () => {
   const d = decideGuard(awakeProbe({ frontmost: { pid: 2, bundleId: 'com.apple.ScreenSaver.Engine', name: 'ScreenSaverEngine' } }));
   assert.deepEqual(codes(d), ['DISPLAY_ASLEEP']);
   assert.match(d.problems[0].message, /screen saver/);
+});
+
+// Accessibility stuck, as on 25 Dec 2026: the display is on and nothing is locked, but every
+// window reads as AXApplication.
+const STUCK = { running: true, pid: 7, windows: [{ role: 'AXApplication', title: 'LINE' }, { role: 'AXApplication', title: 'LINE' }] };
+
+test('placeholder windows on a display that is on: accessibility is stuck, not LINE closed or logged out', () => {
+  const d = decideGuard(awakeProbe({ line: STUCK }));
+  assert.deepEqual(codes(d), ['AX_STUCK']);
+  assert.match(d.problems[0].action, /do not ask the user to open it or log in/);
+  assert.match(d.problems[0].action, /--wake/);
+  // One real window is enough to work with.
+  const mixed = { ...STUCK, windows: [...STUCK.windows, { role: 'AXWindow', title: 'LINE', main: true }] };
+  assert.equal(decideGuard(awakeProbe({ line: mixed })).ok, true);
+  // It says nothing while the Mac is locked.
+  assert.deepEqual(codes(decideGuard(awakeProbe({ line: STUCK, session: { locked: true, onConsole: true } }))), ['LOCKED']);
+});
+
+test('guard: stuck accessibility is reported after a few looks, without the note about a closed window', () => {
+  const ui = new FakeUI({ probe: { line: STUCK } });
+  const out = guardCommand(makeCtx(ui), {});
+  assert.equal(out.error.code, 'AX_STUCK');
+  assert.equal(out.note, undefined);
+  assert.equal(ui.probeCount, 5);
+});
+
+test('guard: placeholders that go within seconds of the display coming on are no problem', () => {
+  const ui = new FakeUI({ probeFn: (n) => awakeProbe(n < 3 ? { line: STUCK } : {}) });
+  assert.equal(guardCommand(makeCtx(ui), {}).ok, true);
+  assert.equal(ui.probeCount, 3);
+});
+
+test('guard --wait --wake: stuck accessibility clears once the display has gone off and on', () => {
+  // The display goes to sleep a minute into the wait; waking it brings the windows back.
+  let woke = false;
+  let ctx = null;
+  const ui = new FakeUI({
+    probeFn: () => {
+      if (woke) return awakeProbe();
+      return awakeProbe({ line: STUCK, display: { asleep: ctx.now() - 1_800_000_000 > 60 } });
+    },
+  });
+  ui.wakeDisplay = () => {
+    woke = true;
+  };
+  ctx = makeCtx(ui);
+  const out = guardCommand(ctx, { wait: 600, wake: true });
+  assert.equal(out.ok, true);
+  assert.equal(out.woke, true);
+});
+
+test('a command refuses to start on stuck accessibility, and does not stop on it half-way', () => {
+  const stuck = new FakeUI({ probe: { line: STUCK } });
+  assert.throws(() => new Session(makeCtx(stuck), { command: 'read' }).begin(), { code: 'AX_STUCK' });
+  assert.equal(stuck.called('activateLine'), 0);
+
+  let probe = awakeProbe();
+  const session = new Session(makeCtx(new FakeUI({ probeFn: () => probe })), { command: 'read' }).begin();
+  probe = awakeProbe({ line: STUCK });
+  session.checkpoint();
+  probe = awakeProbe({ line: STUCK, idleSeconds: 1 });
+  assert.throws(() => session.checkpoint(), { code: 'ACTIVE' });
+  session.end();
 });
 
 test('LINE running with its window closed passes (commands reopen it); not running is NOLINE', () => {

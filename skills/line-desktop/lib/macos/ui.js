@@ -6,7 +6,7 @@ import { NOTHING_POSTED, dragArgs } from '../drop.js';
 import { LineError } from '../errors.js';
 import { centre, findMenuGlyph, isSafeHit, pickAddButton } from '../geometry.js';
 import { pickHeaderTitle } from '../header-title.js';
-import { pickTitleLine, rowTitles, toGlobal, visibleRows } from '../ocr.js';
+import { ocrKey, pickTitleLine, rowTitles, toGlobal, visibleRows } from '../ocr.js';
 import { parseFind, parseFrame, parsePanelState, parseRowAt, parseSelected, parseWhere } from '../panel.js';
 import { stateDir } from '../state.js';
 import { nowSeconds, sleepMs, waitUntil } from '../time.js';
@@ -181,10 +181,14 @@ export class MacUI {
         texts.push(label.trim());
       }
     }
-    if (!texts.length && !buttons.length && this.canOcr) {
+    // The screen is read as well, whatever accessibility gave: LINE draws most of a window's text
+    // as a picture. LINE 26.7 names one label of the Friend search popup ("Phone number") and
+    // nothing of the account, its buttons or a CAPTCHA (25 Dec 2026).
+    if (this.canOcr) {
       const w = this.windows()[index];
       if (w?.frame && w.frame.w > 40 && w.frame.h > 30) {
-        for (const l of this.ocrRect(w.frame)) if (l.confidence >= 0.3) texts.push(l.text);
+        const have = new Set([...texts, ...buttons].map(ocrKey));
+        for (const l of this.ocrRect(w.frame)) if (l.confidence >= 0.3 && !have.has(ocrKey(l.text))) texts.push(l.text);
       }
     }
     return { texts, buttons, textFields };

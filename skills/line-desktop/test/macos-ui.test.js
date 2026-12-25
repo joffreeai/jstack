@@ -241,6 +241,28 @@ function dragUI(dragResult) {
   return { ...made, leases: () => leases };
 }
 
+test('windowTexts: the screen is read whatever accessibility names, and each label counts once (LINE 26.7)', () => {
+  // LINE 26.7 names one label of its Friend search popup to accessibility; the account's name and
+  // the buttons are only in the picture.
+  const line = (text, confidence = 0.9) => ({ text, confidence, box: { x: 20, y: 20, w: 100, h: 20 } });
+  const popup = { index: 1, role: 'AXWindow', title: 'Friend search', frame: { x: 100, y: 100, w: 360, h: 600 } };
+  let shots = 0;
+  const { ui } = makeUI({
+    find: () => ({ ok: true, found: [{ role: 'AXStaticText', value: 'Phone number' }, { role: 'AXTextField', value: '' }] }),
+    windows: () => ({ ok: true, windows: [{ index: 0, role: 'AXWindow', title: 'LINE', main: true }, popup] }),
+    ocr: () => {
+      shots += 1;
+      return { ok: true, width: 360, height: 600, lines: [line('Phone  number'), line('Sample Shop'), line('Add'), line('smudge', 0.2)] };
+    },
+  });
+  assert.deepEqual(ui.windowTexts(1), { texts: ['Phone number', 'Sample Shop', 'Add'], buttons: [], textFields: 1 });
+  assert.equal(shots, 1);
+  // Without Screen Recording there is only what accessibility names.
+  ui.canOcr = false;
+  assert.deepEqual(ui.windowTexts(1).texts, ['Phone number']);
+  assert.equal(shots, 1);
+});
+
 test('dragFiles: the helper gets the files, both points, the panel in AppKit coordinates on the main display, and a long time limit', () => {
   const { ui, calls, leases } = dragUI({ ok: true, operation: 'copy', accepted: true, began: true, ended: true, ms: 1800 });
   const r = ui.dragFiles(['/tmp/invented/quote.pdf'], { x: 668, y: 465 }, { x: 828, y: 465 });

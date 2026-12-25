@@ -21,12 +21,12 @@ Some paths have not passed a live test on the user's Mac yet. They refuse with `
 | Verified live: use freely | Experimental: refused without `--experimental` |
 |---|---|
 | `guard` | `send-files --via picker` (LINE's file picker), `--dry-run` included |
-| `read` through LINE's "Save chat", and `read --ocr` | `add-friend` that presses Add (without `--until-popup`) |
+| `read` through LINE's "Save chat", and `read --ocr` | `add-friend` that presses Add for a personal account: an ID without `@`, or a link that does not name one |
 | `send-text` and `open-chat` by `--chat` title, LINE 26.6 included (run 11) | |
 | `list-chats` (read-only: the chat titles a search shows) | |
 | `send-files` by drag and drop (the default), `--dry-run` included | |
 | Opening a chat by `--id` or `--link`: official accounts, and personal accounts through LINE's profile popup and its Chats button | |
-| `add-friend --until-popup` | |
+| `add-friend` for official accounts (an ID with `@`), LINE 26.7 included (run 12), and `add-friend --until-popup` for any account | |
 | `status`, `resolve`, `clear-halt`, `ax-dump` | |
 
 When an experimental path passes its live test, its gate is removed and it moves to the left column (`lib/experimental.js`).
@@ -66,11 +66,12 @@ The output also says how busy the Mac is: `load` (`avg`: the load averages over 
 | `DISPLAY_ASLEEP` | The display sleeps (or the screen saver runs) | Retry with `--wake`, or skip. |
 | `ACTIVE` | The user used the Mac in the last 60 s | Skip, or `guard --wait`. |
 | `NOLINE` | LINE is not running, or shows no window even after reopening | Tell the user to open LINE and log in. |
+| `AX_STUCK` | macOS has stopped describing windows to accessibility: LINE's windows, and every other app's, read as apps | It clears when the display goes off and comes on again: `guard --wait 3500 --wake`, with nothing holding the display on, or skip LINE this run and tell the user. LINE does not need a new login. |
 | `NOPERM` | Accessibility is off for the app running you | See "Permissions" below. Stop. |
 | `NOSCREEN` | Screen Recording is off (chat titles are read from the screen) | See "Permissions" below. Stop. |
 | `BUSY` | Another line-desktop command is driving LINE | Wait and retry. |
 
-On the user's Mac the display sleeps after 2 minutes idle, and on 13 Nov 2026 the Mac locked as the display went to sleep. So an unattended run only gets the minute between 60 s and 120 s of idle: `guard --wait 600` catches it, and `guard --keep-awake 600` then holds the display (and the unlocked Mac) for the run. `--wake` helps only if the display sleeps but the Mac is not locked yet. Keeping the display awake keeps the Mac unlocked; ask for no more time than the run needs.
+On the user's Mac (26 Dec 2026) the display sleeps after 10 minutes idle on the charger and after 2 on battery (`pmset -g custom`), and the Mac locks 5 minutes after the display sleeps (`sysadminctl -screenLock status`). So an unattended run can start from 60 s of idle until the lock: `guard --wait 600 --wake` catches it, and `guard --keep-awake 600` then holds the display (and the unlocked Mac) for the run. `--wake` helps only while the display sleeps and the Mac is not locked yet. Keeping the display awake keeps the Mac unlocked; ask for no more time than the run needs.
 
 ## Find a chat's title (read-only)
 
@@ -180,12 +181,14 @@ Live runs failed in the picker on a busy Mac: every System Events question to it
 ## 5. Add a friend
 
 ```bash
-LD add-friend --id @shopid --until-popup                      # verified: reads the popup, closes it
-LD add-friend --id @shopid --key "job-add-shopid" --log-dir "$JOB/_private/line" --experimental
+LD add-friend --id @shopid --until-popup                      # reads the popup, closes it; adds nothing
+LD add-friend --id @shopid --key "job-add-shopid" --log-dir "$JOB/_private/line"
 ```
 
-- `--until-popup` is verified. Pressing Add is experimental: refused without `--experimental`.
-- Adding sends a friend request in the user's name: only with the calling workflow's approval.
+- Adding sends a friend request in the user's name: only with the calling workflow's approval. For a new company, look at the name with `--until-popup` first: the popup shows who the ID belongs to.
+- Verified for official accounts (IDs with `@`). For a personal account pressing Add is still experimental: refused without `--experimental`.
+- The tool presses the word "Add" in the popup (`method`: `ax`, or `ocr` when read from the screen), and looks for LINE's green (`colour`) only when it reads no such word. `"status": "added"` comes only after the link opens the account's chat instead of the popup.
+- `ADD_BUTTON_NOT_FOUND`: nothing was pressed; the same key may try again.
 - A CAPTCHA stops the tool (`CAPTCHA`, left on screen). Never solve it. LINE shows one after about 10 adds in an hour; the user adds the rest by hand.
 - Personal accounts (IDs without `@`) ask which profile to use: pass `--profile "<profile name as LINE shows it>"` only if the workflow says which; otherwise it stops with `PROFILE_CHOICE`.
 - `"status": "already-friend"` means nothing was needed. Some links show "User not found." on the Mac (`USER_NOT_FOUND`): the user adds the account on a phone and it syncs.
@@ -224,7 +227,7 @@ LD add-friend --id @shopid --key "job-add-shopid" --log-dir "$JOB/_private/line"
 | `DROP_REFUSED`, `DRAG_FAILED`, `SEND_DIALOG_MISSING` | The drop opened no "Send files" dialog; nothing was sent (`details.drop` says how the drag ended). Check LINE on screen and try again; if it repeats, tell the user. |
 | `SEND_DIALOG_MISMATCH`, `SEND_DIALOG_UNKNOWN`, `SEND_BUTTON_UNSAFE` | The dialog after the drop was not the expected one (or its Send button not where it may be clicked); it was closed without sending. Look at `details` (OCR text, and the picture in the log dir) with the user, and recalibrate `lib/ui-map.js`. |
 | `SEND_DIALOG_STUCK` | A dialog with a Send button is still on screen and could not be closed. Tell the user at once; never press Send. |
-| `TIMEOUT` | The helper (`line-ax ocr`, a screen read) did not answer in 30 s; nothing was sent. On 9 Dec 2026 the cause was a full disk (6 GB free): macOS purged the Neural Engine cache, so every text read compiled its model again and took 1 to 2 minutes, worse while other jobs loaded the Mac. Check `df -h /System/Volumes/Data` and free space, then retry when the Mac is calmer. The limit is in `lib/macos/ui.js` (`ocrRect`). |
+| `TIMEOUT` | The helper (`line-ax ocr`, a screen read) did not answer in 30 s; nothing was sent. On 9 Dec 2026 the cause was a full disk (6 GB free): macOS purged the Neural Engine cache, so every text read compiled its model again and took 1 to 2 minutes, worse while other jobs loaded the Mac. Check `df -h /System/Volumes/Data` and free space, then retry when the Mac is calmer. On 25 Dec 2026, with 110 GB free, macOS was compiling the model again (`ANECompilerService` in the process list): one read took 59 s and the next 0.8 s, so with space left, wait a minute and try again. The limit is in `lib/macos/ui.js` (`ocrRect`). |
 
 All codes and actions are in `lib/errors.js`.
 
@@ -257,6 +260,7 @@ When the lid is closed or the Mac is locked, everything looks broken (no windows
 - 16 Nov 2026, run 10: `send-files` by drag and drop passed (now verified). A dry run with a .txt, one real send of it to Keep Memo (the dialog checked, "Send (1)" clicked once, the file bubble seen by OCR about 1 s later), and dry runs with a .png and a .pdf (the same Send files dialog, each closed with its X).
 - 29 Nov 2026 (LINE 26.6.0, installed 22 Nov; the earlier runs were on 26.5): `guard`, `ax-dump` and a read-only title search passed; `open-chat --chat "Keep Memo"` failed with `CHAT_NOT_FOUND` on the full account (a stale cached path, since fixed, and rows missing from accessibility). What 26.6 changed: chat-list cells now carry their text in the AX tree (`AXCell` title, `<name>, <preview>, <date>`; a group adds `<N> people, <unread>`), and the chat header shows its title as a button; a search draws header rows (`Chats, 8, Close list`) and a "See more" row. A scratch script that typed a name into the search box and read the result rows by OCR found the chat titles of ten contacts without opening a chat; a chat title is the first line of a row's text cluster, and a long one ends in an ellipsis.
 - 29 Nov 2026, run 11 (LINE 26.6.0, the user's full account): passed, so search by title is verified on 26.6. `list-chats` read the Chats sections of five queries; `open-chat --chat "Keep Memo"` opened it through the search (`row: "screen"`) after another chat; `read --ocr`, `send-text --dry-run` and one real send to Keep Memo; `send-files --dry-run` (26.6's Send files dialog, closed with its X) and real sends of the same .txt to Keep Memo. Found and fixed on the way: the element under a search row has a blank role or is the list itself; OCR reads icons beside the header's title ("D Keep Memo G"); "No results found." comes under the query in quotes; and the newest file bubble gets a "Save | Save as... | Share" row. The first two real file sends arrived but ended `SEND_UNCONFIRMED`: the same file had been sent before, so as the new bubble came in an old one scrolled out and the counts tied. A bubble whose time is the minute of the send now counts as new; the third send was confirmed in 0.7 s. The first two were resolved as sent from their pictures.
+- 26 Dec 2026, run 12 (LINE 26.7.0, installed 18 Dec; an external display): `add-friend` passed for three official accounts the user had approved, each `added` with `method: "ocr"`, then for each one real `send-text --id` and one `read --id --ocr --screenshot`. Found and fixed on the way: LINE 26.7 names one label of the Friend search popup to accessibility ("Phone number") and nothing else, so the tool took that for the whole popup and never read the picture; and on the external display the Add button's green was too far from LINE's for the colour search, so the tool now presses the word. Before the run, after the window server had crashed that evening, every app's windows read as apps to accessibility; the tool called that `NOLINE` (now `AX_STUCK`), and it cleared once the display had gone off for 4 minutes and come on again.
 
 ## For maintainers
 

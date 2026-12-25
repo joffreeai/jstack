@@ -5,7 +5,7 @@ import { LineError } from './errors.js';
 // requireVerified call, and move it to "Verified" in SKILL.md, in the same PR.
 export const UNVERIFIED = {
   sendFilesPicker: 'send-files --via picker (LINE\'s file picker)',
-  addFriend: 'add-friend that presses Add (only --until-popup is verified)',
+  addPersonalFriend: 'add-friend that presses Add for a personal account (a LINE ID without @, or a link that does not name one)',
 };
 
 // The refusal for an unverified path, or null when it may run.

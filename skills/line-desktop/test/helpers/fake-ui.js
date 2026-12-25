@@ -98,7 +98,14 @@ export class FakeUI {
     this.restoreThrows = opts.restoreThrows ?? false;
     this.selectOverride = opts.selectOverride ?? null;
     this.panelStuck = opts.panelStuck ?? false;
+    // The popup's Add button: the word on screen (null: OCR does not read it) and its green (false:
+    // the colour search misses it, as on an external screen on 25 Dec 2026). LINE 26.7 names
+    // neither to accessibility. What Add does (`addOutcome`): 'added' (the popup closes), 'stays'
+    // (added, and the popup stays open), 'limit', 'captcha' or 'profile'.
+    this.addLabel = opts.addLabel === undefined ? 'Add' : opts.addLabel;
+    this.addGreen = opts.addGreen ?? true;
     this.addOutcome = opts.addOutcome ?? 'added';
+    this.addPresses = 0;
     this.extraWindows = [];
     this.texts = {};
     this.lines = {};
@@ -384,6 +391,8 @@ export class FakeUI {
       this.title = link.title;
     } else {
       this.showWindow('Friend search', { texts: [link.title, 'Some status line'], buttons: ['Add'], textFields: 1 });
+      this.lines['Friend search'] = [line(link.title, 200, 300), line('Some status line', 200, 330)];
+      if (this.addLabel) this.lines['Friend search'].push(line(this.addLabel, 280, 540, 40, 18));
     }
   }
 
@@ -534,6 +543,7 @@ export class FakeUI {
       if (p.y < popup.frame.y + 20) return { role: 'AXWindow', act: () => this.log('popupTitleBar') };
       const label = (this.lines['Friend search'] ?? []).find((l) => inside(p, l.box));
       if (label && label.text === this.chatsLabel) return { role: 'AXGroup', act: () => this.pressChats(popupIndex + 1) };
+      if (label && label.text === this.addLabel) return { role: 'AXGroup', act: () => this.addPressed(popupIndex + 1) };
       return { role: 'AXGroup', act: none };
     }
     if (this.menuButton && p.x === this.menuButton.point.x && p.y === this.menuButton.point.y) {
@@ -1091,18 +1101,28 @@ export class FakeUI {
     this.pickerStartDir = this.panel.dir;
   }
 
+  // By its green, when no word was read (lib/macos/ui.js pressAdd).
   pressAdd(index) {
+    if (!this.addGreen) throw new LineError('ADD_BUTTON_NOT_FOUND', 'no green Add button in the popup');
     this.input_('pressAdd');
+    this.addPressed(index);
+    return { method: 'colour' };
+  }
+
+  addPressed(index) {
+    this.addPresses += 1;
     const popup = this.windows()[index];
     if (this.addOutcome === 'captcha') {
       this.texts[popup.title] = { texts: ['Enter the number shown'], buttons: ['OK'], textFields: 1 };
     } else if (this.addOutcome === 'profile') {
       this.showWindow('Select profile', { texts: ['Select profile'], buttons: ['Continue'], textFields: 0 }, { modal: true });
+    } else if (this.addOutcome === 'limit') {
+      const t = this.texts[popup.title];
+      this.texts[popup.title] = { ...t, texts: [...t.texts, 'You cannot add more friends now. Try again later.'] };
     } else {
-      this.extraWindows.splice(index - 1, 1);
+      if (this.addOutcome !== 'stays') this.extraWindows.splice(index - 1, 1);
       for (const [url, link] of Object.entries(this.links)) if (link.title === popup.title || this.texts[popup.title]?.texts?.includes(link.title)) this.friends.add(url);
     }
-    return { method: 'ax' };
   }
 
   chooseProfile() {

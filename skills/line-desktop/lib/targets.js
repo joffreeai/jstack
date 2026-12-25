@@ -48,6 +48,12 @@ export function parseTarget({ chat, id, link } = {}) {
   return { kind: 'url', url: linkToUrl(link) };
 }
 
+// Official accounts have an ID that starts with @. A link with a token in place of an ID may lead
+// to a person, so it does not count as one.
+export function isOfficialAccount(target) {
+  return target.kind === 'url' && target.url.startsWith('line://ti/p/@');
+}
+
 // What goes into logs and the idempotency hash: the title or the URL, never both.
 export function targetLabel(target) {
   return target.kind === 'title' ? `chat:${target.title}` : target.url;

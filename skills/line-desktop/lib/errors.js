@@ -24,6 +24,10 @@ export const CODES = {
     action: 'The user is using the Mac. Skip LINE this run, or wait until the Mac is idle (guard --wait SECONDS).',
   },
   NOLINE: { action: 'LINE is not running or has no window. Ask the user to open LINE and log in.' },
+  AX_STUCK: {
+    action:
+      'macOS has stopped describing windows to accessibility: LINE\'s windows read as apps. LINE is running, so do not ask the user to open it or log in. It clears when the display goes off and comes on again: wait for that with `guard --wait SECONDS --wake`, with nothing holding the display on, or skip LINE this run and tell the user.',
+  },
   BUSY: { action: 'Another line-desktop command is driving LINE. Wait for it to finish, then try again.' },
   NOT_FRONT: { action: 'LINE could not be brought to the front, or another app took over. Run guard and try again.' },
 

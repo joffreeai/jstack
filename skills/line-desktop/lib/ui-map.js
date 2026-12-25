@@ -187,6 +187,8 @@ export const TEXT = {
   selectProfile: /select (a )?profile|選擇個人檔案|プロフィールを選択/i,
   // The profile popup of an existing friend has a "Chats" button that opens the chat.
   chatsButton: /^(chats?|聊天|トーク)$/i,
+  // The Friend search popup's button that adds the account.
+  addButton: /^(add|加入|新增|追加)$/i,
   searchPlaceholder: /search|搜尋|搜索|検索/i,
   menuButton: /menu|more|選單|更多|メニュー/i,
   // The chat menu's item that saves the chat as a text file: the specific wording first,

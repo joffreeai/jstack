@@ -1,4 +1,4 @@
-import { decideGuard, onlyAsleep, worthWaiting } from '../guard.js';
+import { decideGuard, look, onlyAsleep, worthWaiting } from '../guard.js';
 import { loadNow } from '../load.js';
 import { readLease, writeLease } from '../state.js';
 
@@ -8,20 +8,19 @@ import { readLease, writeLease } from '../state.js';
 export function guardCommand(ctx, opts) {
   const minIdle = opts.minIdle ?? 60;
   const end = ctx.now() + (opts.wait ?? 0);
+  const decide = (p) => decideGuard(p, { minIdle, lease: readLease(ctx.stateDir) });
   let probe;
   let decision;
   let woke = false;
   for (;;) {
-    probe = ctx.ui.probe();
-    decision = decideGuard(probe, { minIdle, lease: readLease(ctx.stateDir) });
+    ({ probe, decision } = look(ctx, decide));
     if (opts.wake && onlyAsleep(decision)) {
       ctx.ui.wakeDisplay();
       // Waking counts as our input, so the idle timer it resets does not read as the user.
       writeLease({ lastOwnInputAt: ctx.now() }, ctx.stateDir);
       woke = true;
       ctx.sleep(1500);
-      probe = ctx.ui.probe();
-      decision = decideGuard(probe, { minIdle, lease: readLease(ctx.stateDir) });
+      ({ probe, decision } = look(ctx, decide));
     }
     if (decision.ok || !worthWaiting(decision) || ctx.now() >= end) break;
     ctx.sleep(Math.max(1000, Math.min(15_000, (end - ctx.now()) * 1000)));
@@ -45,7 +44,7 @@ export function guardCommand(ctx, opts) {
     line: { running: Boolean(probe.line?.running), windows: windows.length },
     load: loadNow(ctx.load),
   };
-  if (probe.line?.running && windows.length === 0 && !out.mac.locked && !out.mac.displayAsleep) {
+  if (probe.line?.running && !probe.line.windows?.length && !out.mac.locked && !out.mac.displayAsleep) {
     out.note = 'LINE has no open window; commands reopen it';
   }
   if (!decision.ok) out.error = decision.problems[0];

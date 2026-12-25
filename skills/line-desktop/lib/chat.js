@@ -89,8 +89,8 @@ function popupOpen(ctx) {
 }
 
 // A click on a popup that is not the key window only focuses it: raise it and click its title
-// bar first, so the click on Chats is a press.
-function focusPopup(ctx, popup) {
+// bar first, so the click on Chats (or Add) is a press.
+export function focusPopup(ctx, popup) {
   const { ui } = ctx;
   ui.focusWindow(popup.index);
   const f = popup.frame;

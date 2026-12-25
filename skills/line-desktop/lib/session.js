@@ -1,6 +1,6 @@
 import { dialogError } from './chat.js';
 import { LineError } from './errors.js';
-import { decideGuard, onlyAsleep } from './guard.js';
+import { decideGuard, look, onlyAsleep } from './guard.js';
 import { acquireUiLock, readLease, writeLease } from './state.js';
 
 // One command's hold on LINE: the UI lock, the guard, LINE in front, and a check before
@@ -31,14 +31,13 @@ export class Session {
   begin() {
     this.lock = acquireUiLock({ dir: this.ctx.stateDir, command: this.command });
     try {
-      let probe = this.ui.probe();
-      let decision = this.decide(probe);
+      const decide = (p) => this.decide(p);
+      let { probe, decision } = look(this.ctx, decide);
       if (this.wake && onlyAsleep(decision)) {
         this.ui.wakeDisplay();
         this.noteInput(this.ctx.now());
         this.ctx.sleep(1500);
-        probe = this.ui.probe();
-        decision = this.decide(probe);
+        ({ probe, decision } = look(this.ctx, decide));
       }
       if (!decision.ok) throw this.refuse(decision);
       this.front = probe.frontmost ?? null;
@@ -66,10 +65,11 @@ export class Session {
     }
   }
 
-  // Before every click or key: still unlocked, display on, and no input but ours.
+  // Before every click or key: still unlocked, display on, and no input but ours. Whether LINE's
+  // windows can be read is a question for the start: later, a step that finds no window says so.
   checkpoint() {
-    const decision = this.decide(this.ui.probe());
-    if (!decision.ok) throw this.refuse(decision, 'stopped before the next click or key: ');
+    const problems = this.decide(this.ui.probe()).problems.filter((p) => p.code !== 'AX_STUCK');
+    if (problems.length) throw this.refuse({ problems }, 'stopped before the next click or key: ');
   }
 
   noteInput(at) {

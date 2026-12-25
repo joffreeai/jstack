@@ -38,7 +38,8 @@ display if the Mac is unlocked), --stay (leave LINE in front) and --title-match 
 send-files drags the files onto the chat (--via drop, the default); --via picker uses LINE's
 file picker instead.
 Paths not yet verified live refuse with EXPERIMENTAL unless --experimental is passed:
-send-files (either way), and add-friend without --until-popup.
+send-files --via picker, and add-friend for a personal account (an ID without @) without
+--until-popup.
 Exit status: 0 ok, 1 refused or failed (see error.code), 2 usage error.`;
 
 const TARGET = {

@@ -262,39 +262,80 @@ test('add-friend --until-popup reads the popup and closes it; nothing is added o
   const out = addFriendCommand(makeCtx(ui), { id: '@shop1', untilPopup: true });
   assert.equal(out.status, 'stopped-at-popup');
   assert.deepEqual(out.popup.texts, ['Sample Shop', 'Some status line']);
-  assert.equal(ui.called('pressAdd'), 0);
+  assert.equal(ui.addPresses, 0);
   assert.equal(ui.called('closeWindow'), 1);
 });
 
-test('add-friend that presses Add is refused until it passes a live test; --until-popup is not', () => {
-  const ui = new FakeUI({ links: { [SHOP]: { title: 'Sample Shop' } } });
-  const logDir = tempDir('log');
-  assert.throws(() => addFriendCommand(makeCtx(ui), { id: '@shop1', key: 'a1', logDir }), (e) => {
-    assert.equal(e.code, 'EXPERIMENTAL');
-    assert.equal(e.details.unverified, 'addFriend');
-    return true;
-  });
-  assert.equal(ui.probeCount, 0);
-  assert.deepEqual(readRecords(logDir), []);
-  assert.equal(addFriendCommand(makeCtx(ui), { id: '@shop1', untilPopup: true }).status, 'stopped-at-popup');
-  assert.equal(ui.called('pressAdd'), 0);
+test('add-friend for a personal account is refused until it passes a live test; --until-popup is not', () => {
+  // Official accounts (an ID with @) passed on 26 Dec 2026. A link with a token may lead to a person.
+  const token = 'line://ti/p/AbCdEf12';
+  for (const [url, target] of [[PERSON, { id: 'sample.person' }], [token, { link: 'https://line.me/ti/p/AbCdEf12' }]]) {
+    const ui = new FakeUI({ links: { [url]: { title: 'Sample Person' } } });
+    const logDir = tempDir('log');
+    assert.throws(() => addFriendCommand(makeCtx(ui), { ...target, key: 'a1', logDir }), (e) => {
+      assert.equal(e.code, 'EXPERIMENTAL');
+      assert.equal(e.details.unverified, 'addPersonalFriend');
+      return true;
+    });
+    assert.equal(ui.probeCount, 0);
+    assert.deepEqual(readRecords(logDir), []);
+    assert.equal(addFriendCommand(makeCtx(ui), { ...target, untilPopup: true }).status, 'stopped-at-popup');
+    assert.equal(ui.addPresses, 0);
+    assert.equal(addFriendCommand(makeCtx(ui), { ...target, experimental: true, key: 'a1', logDir }).status, 'added');
+  }
 });
 
-test('add-friend: Add, then the link opens the chat; logged once', () => {
-  const ui = new FakeUI({ links: { [SHOP]: { title: 'Sample Shop' } } });
+test('add-friend: the word Add is pressed, then the link opens the chat; logged once', () => {
+  const ui = new FakeUI({ links: { [SHOP]: { title: 'Sample Shop' } }, addGreen: false });
   const logDir = tempDir('log');
-  const out = addFriendCommand(makeCtx(ui), { id: '@shop1', experimental: true, key: 'a1', logDir });
+  const out = addFriendCommand(makeCtx(ui), { id: '@shop1', key: 'a1', logDir });
   assert.equal(out.status, 'added');
-  assert.equal(ui.called('pressAdd'), 1);
+  assert.equal(out.method, 'ocr');
+  assert.equal(ui.addPresses, 1);
+  // The popup is brought to the front first, so the click on Add is a press.
+  assert.equal(ui.called('popupTitleBar'), 1);
   assert.deepEqual(statuses(logDir, 'a1'), ['started', 'committing', 'sent']);
-  const again = addFriendCommand(makeCtx(new FakeUI()), { id: '@shop1', experimental: true, key: 'a1', logDir });
+  const again = addFriendCommand(makeCtx(new FakeUI()), { id: '@shop1', key: 'a1', logDir });
   assert.equal(again.status, 'duplicate');
+});
+
+test('add-friend: with no word read, LINE\'s green is pressed', () => {
+  const ui = new FakeUI({ links: { [SHOP]: { title: 'Sample Shop' } }, addLabel: null });
+  const out = addFriendCommand(makeCtx(ui), { id: '@shop1', key: 'a1', logDir: tempDir('log') });
+  assert.equal(out.status, 'added');
+  assert.equal(out.method, 'colour');
+  assert.equal(ui.addPresses, 1);
+});
+
+test('add-friend: no Add by word or colour presses nothing, so the same key may try again', () => {
+  const links = { [SHOP]: { title: 'Sample Shop' } };
+  const ui = new FakeUI({ links, addLabel: null, addGreen: false });
+  const logDir = tempDir('log');
+  assert.throws(() => addFriendCommand(makeCtx(ui), { id: '@shop1', key: 'a1', logDir }), { code: 'ADD_BUTTON_NOT_FOUND' });
+  assert.equal(ui.addPresses, 0);
+  assert.deepEqual(statuses(logDir, 'a1'), ['started', 'committing', 'failed']);
+  assert.equal(readHalt(logDir), null);
+  assert.equal(addFriendCommand(makeCtx(new FakeUI({ links })), { id: '@shop1', key: 'a1', logDir }).status, 'added');
+});
+
+test('add-friend: a limit is what Add brings up, not a word in the account\'s own name', () => {
+  const links = { [SHOP]: { title: 'Sample Unlimited' } };
+  const named = new FakeUI({ links, addOutcome: 'stays' });
+  assert.equal(addFriendCommand(makeCtx(named), { id: '@shop1', key: 'a1', logDir: tempDir('log') }).status, 'added');
+  assert.equal(named.extraWindows.length, 0);
+
+  const limited = new FakeUI({ links, addOutcome: 'limit' });
+  const logDir = tempDir('log');
+  assert.throws(() => addFriendCommand(makeCtx(limited), { id: '@shop1', key: 'a1', logDir }), { code: 'RATE_LIMIT' });
+  assert.equal(readHalt(logDir).code, 'RATE_LIMIT');
+  assert.deepEqual(statuses(logDir, 'a1'), ['started', 'committing', 'uncertain']);
 });
 
 test('add-friend stops at a CAPTCHA, never solves it, leaves it open and halts', () => {
   const ui = new FakeUI({ links: { [SHOP]: { title: 'Sample Shop' } }, addOutcome: 'captcha' });
   const logDir = tempDir('log');
-  assert.throws(() => addFriendCommand(makeCtx(ui), { id: '@shop1', experimental: true, key: 'a1', logDir }), { code: 'CAPTCHA' });
+  assert.throws(() => addFriendCommand(makeCtx(ui), { id: '@shop1', key: 'a1', logDir }), { code: 'CAPTCHA' });
+  assert.equal(ui.addPresses, 1);
   assert.equal(ui.called('closeWindow'), 0);
   assert.equal(readHalt(logDir).code, 'CAPTCHA');
   assert.deepEqual(statuses(logDir, 'a1'), ['started', 'committing', 'uncertain']);
@@ -308,15 +349,15 @@ test('add-friend: a CAPTCHA already in the popup stops before Add', () => {
     ui.texts['Friend search'] = { texts: ['Enter the number in the image'], buttons: ['OK'], textFields: 1 };
   };
   const logDir = tempDir('log');
-  assert.throws(() => addFriendCommand(makeCtx(ui), { id: '@shop1', experimental: true, key: 'a1', logDir }), { code: 'CAPTCHA' });
-  assert.equal(ui.called('pressAdd'), 0);
+  assert.throws(() => addFriendCommand(makeCtx(ui), { id: '@shop1', key: 'a1', logDir }), { code: 'CAPTCHA' });
+  assert.equal(ui.addPresses, 0);
   assert.deepEqual(statuses(logDir, 'a1'), ['started', 'failed']);
   assert.equal(readHalt(logDir).code, 'CAPTCHA');
 });
 
 test('add-friend: the profile question without --profile stops', () => {
   const ui = new FakeUI({ links: { [SHOP]: { title: 'Sample Shop' } }, addOutcome: 'profile' });
-  assert.throws(() => addFriendCommand(makeCtx(ui), { id: '@shop1', experimental: true, key: 'a1', logDir: tempDir('log') }), { code: 'PROFILE_CHOICE' });
+  assert.throws(() => addFriendCommand(makeCtx(ui), { id: '@shop1', key: 'a1', logDir: tempDir('log') }), { code: 'PROFILE_CHOICE' });
 });
 
 test('add-friend for an existing friend: the link opens the chat', () => {
