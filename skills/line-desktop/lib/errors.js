@@ -187,6 +187,23 @@ export const CODES = {
       'Screen Recording is off, and chat titles can only be read from the screen. Ask the user to turn on the app that runs the agent under System Settings > Privacy & Security > Screen & System Audio Recording. Never click the prompt yourself.',
   },
 
+  // the virtual tablet (line-tablet, not in use yet)
+  TABLET_TOOLS_MISSING: { action: 'Android\'s command-line tools are not where this tool looks for them (details in the message). Install them, or set ANDROID_HOME.' },
+  TABLET_FAILED: { action: 'The virtual tablet did not do what it was told (details). Run `line-tablet stop`, then `line-tablet start`, and try again.' },
+  TABLET_NO_LINE: { action: 'LINE is not installed on the virtual tablet. Install it first.' },
+  TABLET_EXISTS: {
+    action:
+      'The virtual tablet already exists and was left untouched so an existing LINE sign-in is not lost. Remove it by hand only if you mean to start over.',
+  },
+  TABLET_IMAGE_MISSING: {
+    action:
+      'The Android 34 arm64-v8a system image is not installed. Run `~/Library/Android/sdk/cmdline-tools/latest/bin/android --no-metrics sdk install "system-images;android-34;default;arm64-v8a"` and accept the licence, then try again.',
+  },
+  LINE_PACKAGE_REFUSED: {
+    action:
+      'The package did not pass the LINE signature, package or architecture checks (details say which file and why). Nothing was installed. Download an official arm64-v8a LINE package and try again.',
+  },
+
   // anything else
   UNEXPECTED_DIALOG: { stop: true, action: 'LINE showed a window this tool does not know. Look at it with the user before going on.' },
   HELPER_BUILD_FAILED: { action: 'Install the Xcode command line tools (xcode-select --install), then try again.' },

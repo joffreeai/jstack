@@ -12,6 +12,6 @@
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
-    "check": "node --check bin/line-desktop && for f in lib/*.js lib/*/*.js; do node --check \"$f\" || exit 1; done"
+    "check": "for f in bin/* lib/*.js lib/*/*.js; do node --check \"$f\" || exit 1; done"
   }
 }
