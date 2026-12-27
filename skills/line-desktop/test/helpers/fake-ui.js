@@ -139,8 +139,14 @@ export class FakeUI {
     this.axRowsBlank = opts.axRowsBlank ?? this.sections;
     this.sectionRowRole = opts.sectionRowRole ?? '';
     this.sectionListFrame = opts.sectionListFrame ?? null;
+    this.sectionRowFrame = opts.sectionRowFrame ?? null;
     this.messageHits = opts.messageHits ?? [];
     this.titleWidth = opts.titleWidth ?? 22;
+    // What OCR makes of a row's name, by the size the picture is read at; readScales: the sizes asked.
+    this.misread = opts.misread ?? ((name) => name);
+    // The open chat's name comes from LINE itself (a header button, LINE 26.6) or only from OCR.
+    this.headerNamed = opts.headerNamed ?? this.sections;
+    this.readScales = [];
     this.rowClicks = [];
 
     // The friend popup's Chats button: by AX, or a label read by OCR. LINE 26.5 leaves the
@@ -409,6 +415,11 @@ export class FakeUI {
     return this.title;
   }
 
+  chatHeader() {
+    const title = this.chatTitle();
+    return title === null || title === undefined ? null : { title, named: this.headerNamed };
+  }
+
   // ---- the chat list and its search box
 
   menuPress(path) {
@@ -446,9 +457,10 @@ export class FakeUI {
     return titles.map((title, i) => ({ title, frame: { x: 0, y: 60 + i * 60, w: 300, h: 60 } }));
   }
 
-  listRows() {
+  listRows({ scale = 1 } = {}) {
+    this.readScales.push(scale);
     if (!this.sections) return { list: { frame: LIST }, rows: this.rows() };
-    return { list: { frame: LIST }, rows: this.axRowsBlank ? [] : this.rows(), lines: this.sectionLines() };
+    return { list: { frame: LIST }, rows: this.axRowsBlank ? [] : this.rows(), lines: this.sectionLines(scale) };
   }
 
   // The search view of LINE 26.6, top to bottom: a header (34 points) and up to five rows (71
@@ -484,7 +496,7 @@ export class FakeUI {
     return items;
   }
 
-  sectionLines() {
+  sectionLines(scale = 1) {
     const out = [];
     for (const it of this.sectionLayout()) {
       if (it.kind === 'header') out.push(line(`${it.section} ${it.count}`, LIST.x + 17, it.y + 10, 70, 12));
@@ -493,7 +505,7 @@ export class FakeUI {
       if (it.kind === 'row') {
         const chars = [...it.title];
         const shown = chars.length > this.titleWidth ? `${chars.slice(0, this.titleWidth - 3).join('')}...` : it.title;
-        out.push(line(shown, LIST.x + 84, it.y + 12, 130, 16));
+        out.push(line(this.misread(shown, scale), LIST.x + 84, it.y + 12, 130, 16));
         out.push(line('the last message, cut short', LIST.x + 84, it.y + 32, 140, 12));
         out.push(line('Nov 16', LIST.x + 230, it.y + 12, 40, 12));
       }
@@ -571,7 +583,8 @@ export class FakeUI {
     if (this.sections && inside(p, LIST)) {
       const it = this.sectionLayout().find((i) => p.y >= i.y && p.y < i.y + i.h);
       // LINE 26.6 answers with no role, or with the list itself (whose frame may be set apart).
-      const frame = this.sectionRowRole === 'AXList' ? (this.sectionListFrame ?? LIST) : { x: LIST.x, y: it?.y ?? p.y, w: LIST.w, h: it?.h ?? 71 };
+      const whole = { x: LIST.x, y: it?.y ?? p.y, w: LIST.w, h: it?.h ?? 71 };
+      const frame = this.sectionRowRole === 'AXList' ? (this.sectionListFrame ?? LIST) : (this.sectionRowFrame ?? whole);
       if (it?.kind === 'row') {
         return {
           role: this.sectionRowRole,

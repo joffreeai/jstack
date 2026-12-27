@@ -5,7 +5,7 @@ import { withClipboardSaved } from '../clipboard.js';
 import { NOTHING_POSTED, dragArgs } from '../drop.js';
 import { LineError } from '../errors.js';
 import { centre, findMenuGlyph, isSafeHit, pickAddButton } from '../geometry.js';
-import { pickHeaderTitle } from '../header-title.js';
+import { headerTitle } from '../header-title.js';
 import { ocrKey, pickTitleLine, rowTitles, toGlobal, visibleRows } from '../ocr.js';
 import { parseFind, parseFrame, parsePanelState, parseRowAt, parseSelected, parseWhere } from '../panel.js';
 import { stateDir } from '../state.js';
@@ -360,12 +360,17 @@ export class MacUI {
   }
 
   // The chat title, read from the header above the message list. LINE 26.6 also names a button
-  // there after the chat: its title wins when the picture agrees with it (lib/header-title.js).
-  chatTitle() {
+  // there after the chat: its title wins when the picture agrees with it, and `named` is then
+  // true (lib/header-title.js).
+  chatHeader() {
     this.ensureFront();
     const band = this.headerBand();
     if (!band) return null;
-    return pickHeaderTitle(pickTitleLine(this.ocrRect(band)), this.headerButtonTitles(band));
+    return headerTitle(pickTitleLine(this.ocrRect(band)), this.headerButtonTitles(band));
+  }
+
+  chatTitle() {
+    return this.chatHeader()?.title ?? null;
   }
 
   // The titles of the buttons inside the chat header, left to right. The left column's own
@@ -435,12 +440,12 @@ export class MacUI {
   // The chat list as it stands: its accessibility rows on screen with their titles read by
   // OCR, and the OCR lines of the whole list. LINE 26.6 shows a search's rows to accessibility
   // only some of the time, so the lines are always read: lib/search-rows.js works out the rows
-  // from them.
-  listRows() {
+  // from them. `scale` enlarges the picture before it is read.
+  listRows({ scale = 1 } = {}) {
     this.ensureFront();
     const list = this.part('chatList');
     if (!list?.frame) return { list: null, rows: [], lines: [] };
-    const lines = this.ocrRect(list.frame);
+    const lines = this.ocrRect(list.frame, { scale });
     let kids = [];
     try {
       kids = this.h('find', { window: MAIN, path: list.path, match: { role: 'AXRow' }, depth: 1, limit: 600, values: false }).found;

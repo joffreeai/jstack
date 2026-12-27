@@ -9,6 +9,8 @@ import {
   POPUP_CLICK_ROLES,
   ROW_CLICK_ROLES,
   SEARCH_CLICK_ROLES,
+  SEARCH_ROWS,
+  SEARCH_ROW_BUTTON,
   SEARCH_ROW_CLICK_ROLES,
   TEXT,
   TITLE_BAR_ROLES,
@@ -205,9 +207,9 @@ function searchBox(ctx) {
 
 // The rows a search shows: read from the screen (LINE 26.6, where accessibility shows a
 // search's rows only some of the time), and the accessibility rows with their OCR titles that
-// LINE 26.5 gave. Either may be empty.
-function searchView(ui) {
-  const r = ui.listRows();
+// LINE 26.5 gave. Either may be empty. `scale` enlarges the picture before it is read.
+function searchView(ui, scale = 1) {
+  const r = ui.listRows({ scale });
   const read = rowsFromText(r.lines, r.list?.frame);
   return { list: r.list, ax: r.rows ?? [], read, searched: searchedView(read) };
 }
@@ -225,10 +227,28 @@ function nearFrame(a, b) {
   return Boolean(a && b) && ['x', 'y', 'w', 'h'].every((k) => Math.abs(a[k] - b[k]) <= 2);
 }
 
+// May what is under a row's name be clicked? The chat list itself may, and a button only when it
+// is the whole row: as wide as the list, and as high as a row.
+function isRowHit(hit, list) {
+  if (hit.role === 'AXList') return nearFrame(hit.frame, list);
+  if (hit.role !== 'AXButton') return true;
+  const b = hit.frame;
+  const { minH, maxH } = SEARCH_ROW_BUTTON;
+  return Boolean(b && list) && Math.abs(b.x - list.x) <= 2 && Math.abs(b.w - list.w) <= 2 && b.h >= minH && b.h <= maxH;
+}
+
+// How long to look for a chat's row: a slow Mac needs 3 to 4 s to read the list at every size.
+const LOOK_MS = 8000;
+
 // Find a chat through the chat-list search box and click its row. A row read from the screen
 // is clicked on its name, and only after two reads in a row agree on it (LINE may still be
 // redrawing the list); a row from the accessibility tree is clicked in its middle. The box is
 // cleared before typing and always cleared again afterwards; the result says whether that worked.
+// A search for a whole title colours all of it in its row, and on a 1x display OCR then slips on
+// Chinese names, more than one character at a time (27 Dec 2026). So when no name matches, the
+// list is read again, larger; the size that read it right comes first in the next read. One size
+// reads what another misreads, and some names read right at none, so the one name that is close
+// (`near`) counts too, once every size was tried.
 export function openFromList(ctx, title, { titleMatch = 'exact' } = {}) {
   const { ui } = ctx;
   const box = searchBox(ctx);
@@ -236,19 +256,40 @@ export function openFromList(ctx, title, { titleMatch = 'exact' } = {}) {
   return box.run(() => {
     let view = { ax: [], read: { rows: [] }, searched: false };
     let previous = null;
-    const look = () =>
-      wait(() => {
-        view = searchView(ui);
-        const row = view.searched ? pickSearchRow(view.read.rows, title, titleMatch) : null;
-        if (row) {
+    let sizes = SEARCH_ROWS.scales;
+    const startWith = (scale) => {
+      sizes = [scale, ...sizes.filter((s) => s !== scale)];
+    };
+    const look = () => {
+      let nothing = 0;
+      const found = wait(() => {
+        let near = null;
+        for (const scale of sizes) {
+          view = searchView(ui, scale);
+          const row = view.searched ? pickSearchRow(view.read.rows, title, titleMatch) : null;
           const steady = samePlace(row, previous);
-          previous = row;
-          return steady ? { kind: 'read', row } : null;
+          if (row && (steady || !row.near)) {
+            startWith(scale);
+            previous = row;
+            return steady ? { kind: 'read', row } : null;
+          }
+          if (row && !near) near = { row, scale };
+          const ax = pickRow(view.ax, title, titleMatch);
+          if (ax) {
+            previous = null;
+            return { kind: 'ax', row: ax };
+          }
+          // Names to read again only when the search shows some.
+          if (!view.searched || view.read.none) break;
         }
-        previous = null;
-        const ax = pickRow(view.ax, title, titleMatch);
-        return ax ? { kind: 'ax', row: ax } : null;
-      }, 4000);
+        previous = near?.row ?? null;
+        if (near) startWith(near.scale);
+        // "No results", twice running: waiting longer shows no more.
+        nothing = view.searched && view.read.none ? nothing + 1 : 0;
+        return nothing > 1 ? { kind: 'none' } : null;
+      }, LOOK_MS);
+      return found?.kind === 'none' ? null : found;
+    };
     box.type(title, false);
     let found = look();
     // Text set through AX may not start LINE's search; typing it does.
@@ -268,10 +309,10 @@ export function openFromList(ctx, title, { titleMatch = 'exact' } = {}) {
       if (!f || p.x < f.x || p.x > f.x + f.w || p.y < f.y || p.y > f.y + f.h) {
         throw fail('the chat row read from the screen is not inside the chat list', { point: p });
       }
-      const r = ui.clickAt(p, { roles: SEARCH_ROW_CLICK_ROLES, accept: (hit) => hit.role !== 'AXList' || nearFrame(hit.frame, f) });
+      const r = ui.clickAt(p, { roles: SEARCH_ROW_CLICK_ROLES, accept: (hit) => isRowHit(hit, f) });
       if (!r.clicked) throw fail('the chat row could not be clicked safely', { hit: r.hit?.role ?? null, row: 'screen' });
       ctx.sleep(800);
-      return { clicked: true, search, row: 'screen' };
+      return { clicked: true, search, row: 'screen', near: Boolean(found.row.near) };
     }
 
     let r = ui.clickAt(centre(found.row.frame), { roles: ROW_CLICK_ROLES });
@@ -283,7 +324,7 @@ export function openFromList(ctx, title, { titleMatch = 'exact' } = {}) {
       if (found?.kind === 'ax') r = ui.clickAt(centre(found.row.frame), { roles: ROW_CLICK_ROLES });
       else if (found?.kind === 'read') {
         const f = view.list?.frame;
-        r = ui.clickAt(found.row.point, { roles: SEARCH_ROW_CLICK_ROLES, accept: (hit) => hit.role !== 'AXList' || nearFrame(hit.frame, f) });
+        r = ui.clickAt(found.row.point, { roles: SEARCH_ROW_CLICK_ROLES, accept: (hit) => isRowHit(hit, f) });
       }
     }
     if (!r.clicked) throw fail('the chat row could not be clicked safely', { hit: r.hit?.role ?? null });
@@ -292,9 +333,10 @@ export function openFromList(ctx, title, { titleMatch = 'exact' } = {}) {
   });
 }
 
-// What the chat-list search shows for each query: the names in its Chats section, read from
-// the screen. Nothing but the search box is clicked, so no chat opens and nothing is marked
-// read. A read counts once two reads in a row agree (LINE redraws the list as it searches).
+// What the chat-list search shows for each query, read from the screen: the names in its Chats
+// section, and those in its Messages section (chats whose messages match). Nothing but the
+// search box is clicked, so no chat opens and nothing is marked read. A read counts once two
+// reads in a row agree (LINE redraws the list as it searches).
 export function listChats(ctx, queries, { settleMs = 5000 } = {}) {
   const { ui } = ctx;
   const box = searchBox(ctx);
@@ -325,11 +367,11 @@ export function listChats(ctx, queries, { settleMs = 5000 } = {}) {
         read = settle();
       }
       // A search that never started shows the whole list: that is no answer for this query.
+      const rowsOf = (section) => (searched(read) ? read.rows.filter((r) => r.section === section) : []);
       out.push({
         query,
-        chats: searched(read)
-          ? read.rows.filter((r) => r.section === 'chats').map((r) => ({ title: r.title, truncated: r.truncated, group: r.group }))
-          : [],
+        chats: rowsOf('chats').map((r) => ({ title: r.title, truncated: r.truncated, group: r.group })),
+        messages: rowsOf('messages').map((r) => ({ title: r.title, truncated: r.truncated })),
         more: read.more,
         none: read.none,
         searched: searched(read),
@@ -348,13 +390,23 @@ export function openChat(ctx, target, { expectTitle, titleMatch = 'exact' } = {}
   let via = target.kind === 'title' ? 'list' : 'link';
   let search;
   let row;
+  let near = false;
+  // The open chat is the one wanted. OCR's reading of a title may end in a stray mark or two, but
+  // LINE's own text for it has none, so a chat named by its title alone must then match it to the
+  // letter ('Keep Memo 2' is not 'Keep Memo'). So must a chat opened from a row OCR misread.
+  const wanted = (h) => {
+    if (!h?.title) return false;
+    const letter = titleMatch === 'exact' && target.kind === 'title' && (h.named || near);
+    return !want || ocrMatches(h.title, want, letter ? 'strict' : titleMatch);
+  };
 
   if (target.kind === 'title') {
-    const current = ui.chatTitle();
-    if (current && ocrMatches(current, want, titleMatch)) return { title: current, via: 'already-open' };
+    const current = ui.chatHeader();
+    if (wanted(current)) return { title: current.title, via: 'already-open' };
     const picked = openFromList(ctx, target.title, { titleMatch });
     search = picked.search;
     row = picked.row;
+    near = Boolean(picked.near);
     if (!picked.clicked) {
       const details = { seen: picked.seen, search };
       // More chats matched than LINE lists before its "See more" row: a longer title narrows it.
@@ -394,12 +446,12 @@ export function openChat(ctx, target, { expectTitle, titleMatch = 'exact' } = {}
 
   const title = waitUntil(
     () => {
-      const t = ui.chatTitle();
-      return t && (!want || ocrMatches(t, want, titleMatch)) ? t : null;
+      const h = ui.chatHeader();
+      return wanted(h) ? h.title : null;
     },
     { timeoutMs: 4000, intervalMs: 300, sleep: ctx.sleep, now: ctx.now },
   );
-  if (title) return search ? { title, via, search, ...(row ? { row } : {}) } : { title, via };
+  if (title) return search ? { title, via, search, ...(row ? { row } : {}), ...(near ? { near } : {}) } : { title, via };
   const seen = ui.chatTitle();
   if (!seen) throw new LineError('TITLE_UNVERIFIED', 'the chat title could not be read');
   throw new LineError('WRONG_CHAT', `the open chat is "${seen}", not "${want}"`, { seen, expected: want });

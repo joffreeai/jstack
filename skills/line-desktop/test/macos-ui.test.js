@@ -391,6 +391,24 @@ test('listRows: the list is read by OCR even when accessibility shows no rows (L
   assert.deepEqual(r.lines.map((x) => [x.text, x.box]), [['Keep Memo', { x: 150, y: 204, w: 80, h: 16 }]]);
 });
 
+test('listRows: the size asked for goes to the text reader, and places map back to the screen', () => {
+  const LIST = { x: 66, y: 150, w: 307, h: 677 };
+  const scales = [];
+  const { ui } = makeUI({
+    get: () => ({ ok: true, role: 'AXList', frame: LIST, path: [0, 2] }),
+    find: () => ({ ok: true, found: [] }),
+    ocr: (args) => {
+      scales.push(args.scale);
+      const s = args.scale;
+      return { ok: true, width: 307 * s, height: 677 * s, lines: [{ text: 'Keep Memo', confidence: 1, box: { x: 84 * s, y: 54 * s, w: 80 * s, h: 16 * s } }] };
+    },
+  });
+  const [normal, large] = [ui.listRows(), ui.listRows({ scale: 3 })];
+  assert.deepEqual(scales, [1, 3]);
+  assert.deepEqual(large.lines, normal.lines);
+  assert.deepEqual(large.lines[0].box, { x: 150, y: 204, w: 80, h: 16 });
+});
+
 test('chatTitle: a header button named like the picture wins over the icons OCR read (LINE 26.6)', () => {
   const button = (title, x, w = 24) => ({ role: 'AXButton', title, frame: { x, y: 115, w, h: 18 }, path: [0, x] });
   const { ui } = makeUI({

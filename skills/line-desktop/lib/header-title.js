@@ -6,15 +6,19 @@ import { ocrKey } from './ocr.js';
 // (live run 11, 29 Nov 2026). A button's title is the answer when the picture agrees with it:
 // OCR read it whole, or all but one letter of a title of four or more. Otherwise OCR's reading
 // stands, as before LINE 26.6. Buttons come left to right; icons such as "Mute chat" never
-// agree with the picture of a chat's name.
-export function pickHeaderTitle(ocrTitle, buttonTitles) {
+// agree with the picture of a chat's name. `named` says which of the two it is: LINE's own text
+// for the name, which has no noise, or OCR's reading.
+export function headerTitle(ocrTitle, buttonTitles) {
   const read = ocrKey(ocrTitle);
-  if (!read) return ocrTitle ?? null;
+  if (!read) return { title: ocrTitle ?? null, named: false };
   for (const title of buttonTitles ?? []) {
     const key = ocrKey(title);
     if ([...key].length < 2) continue;
-    if (read.includes(key)) return String(title).trim();
-    if ([...key].length >= 4 && editDistance(read, key) <= 1) return String(title).trim();
+    if (read.includes(key) || ([...key].length >= 4 && editDistance(read, key) <= 1)) return { title: String(title).trim(), named: true };
   }
-  return ocrTitle;
+  return { title: ocrTitle, named: false };
+}
+
+export function pickHeaderTitle(ocrTitle, buttonTitles) {
+  return headerTitle(ocrTitle, buttonTitles).title;
 }

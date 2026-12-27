@@ -74,6 +74,22 @@ test('rowsFromText: sections, names from the first line of each row, cut names, 
   assert.deepEqual(shownTitles(rows), ['ACME-Kiwi Test…', 'Koala Sample／樣本', '範例Kiwi', '樣品-Kiwi', 'Sample Hiking Cl…']);
 });
 
+test('rowsFromText: a header OCR reads with one wrong character still starts its section', () => {
+  const misread = (from, to) => KIWI.map((x) => (x.text === from ? { ...x, text: to } : x));
+  const want = rowsFromText(KIWI, LIST);
+  // As read on 27 Dec 2026. Missed, the header would leave its rows in the Chats section.
+  for (const text of ['Messaces 13', 'Messag9s 13', 'Messag9S 13/']) {
+    assert.deepEqual(rowsFromText(misread('Messages 13', text), LIST), want, text);
+  }
+  assert.deepEqual(rowsFromText(misread('Chats 8', 'Chals 8|'), LIST), want);
+  // Two characters off, no count after it, or not at the left edge: no header.
+  for (const text of ['Mezzages 13', 'Messaces']) {
+    assert.deepEqual(rowsFromText(misread('Messages 13', text), LIST).sections, ['chats'], text);
+  }
+  const inRow = [l('Chats 1', 951, 464, 42, 10), l('Messaces 13', 1019, 489), l('a preview', 1019, 509)];
+  assert.deepEqual(rowsFromText(inRow, LIST).rows.map((r) => [r.section, r.title]), [['chats', 'Messaces 13']]);
+});
+
 test('rowsFromText: a list without sections (LINE 26.5, or no query) gives rows of an unknown section', () => {
   const lines = [l('Keep Memo', 1019, 470), l('a note to self', 1019, 490), l('Sample Shop', 1019, 541), l('Thanks!', 1019, 561)];
   const { rows, sections } = rowsFromText(lines, LIST);
@@ -131,6 +147,27 @@ test('pickSearchRow: two cut names that could both be it, or too short a name, p
   assert.equal(pickSearchRow([row('Sample Shop Ta', true)], 'Sample Shop', 'prefix').title, 'Sample Shop Ta');
 });
 
+test('pickSearchRow: a name with slips of OCR in it, only when nothing reads right and it is the one candidate', () => {
+  const row = (title, truncated = false, section = 'chats') => ({ title, truncated, section });
+  const want = 'ACME-樣品-甲乙丙Kiwi'; // 15 characters: three slips
+  // As one coloured name was read at two sizes on 27 Dec 2026: two characters off, then one.
+  for (const read of ['ACME-样品-甲乙內Kiwi', 'ACME-樣品-甲乙內Kiwi']) {
+    assert.deepEqual(pickSearchRow([row(read), row('Kiwi Club')], want), { ...row(read), near: true });
+  }
+  // A name that reads right wins, and is not marked.
+  assert.deepEqual(pickSearchRow([row('ACME-樣品-甲乙內Kiwi'), row(want)], want), row(want));
+  // Four slips, two candidates, or a row of the Messages section: nothing.
+  assert.equal(pickSearchRow([row('ACMF-棒晶-甲乙內Kiwi')], want), null);
+  assert.equal(pickSearchRow([row('ACME-樣品-甲乙內Kiwi'), row('ACME-樣晶-甲乙丙Kiwi')], want), null);
+  assert.equal(pickSearchRow([row('ACME-樣品-甲乙內Kiwi', false, 'messages')], want), null);
+  // A name LINE cut short: one slip per five characters of what it shows.
+  assert.equal(pickSearchRow([row('ACME-樣晶-甲乙內', true)], want).near, true);
+  assert.equal(pickSearchRow([row('ACMF-樣晶-甲乙內', true)], want), null);
+  // A name of four characters or fewer must read exactly, and a prefix is never guessed at.
+  assert.equal(pickSearchRow([row('甲乙內')], '甲乙丙'), null);
+  assert.equal(pickSearchRow([row('ACME-樣品-甲乙內Kiwi Test')], want, 'prefix'), null);
+});
+
 // The fake draws LINE 26.6's search: rows missing from accessibility, no role under a row.
 const sections = (opts = {}) =>
   new FakeUI({
@@ -167,16 +204,99 @@ test('open-chat by title, LINE 26.6: text set through AX that does not search is
   assert.equal(ui.search.value, '');
 });
 
-test('open-chat by title, LINE 26.6: a control under the name (not a row) is never clicked', () => {
-  const ui = sections({ sectionRowRole: 'AXButton' });
-  assert.throws(() => openChatCommand(makeCtx(ui), { chat: 'Keep Memo' }), (e) => {
-    assert.equal(e.code, 'SEARCH_FAILED');
-    assert.equal(e.details.hit, 'AXButton');
+test('open-chat by title: a name OCR misreads is read again, larger, and that size comes first in the next read', () => {
+  // Two characters off, as a coloured name on a 1x display was read on 27 Dec 2026.
+  const misread = (name, scale) => (scale < 2 ? name.replace('Kiwi', 'Klwl') : name);
+  const ui = sections({ misread });
+  const out = openChatCommand(makeCtx(ui), { chat: 'ACME-Kiwi Test 測試' });
+  assert.equal(out.chat.title, 'ACME-Kiwi Test 測試');
+  assert.equal(out.chat.row, 'screen');
+  assert.deepEqual(ui.rowClicks, ['Chats:ACME-Kiwi Test 測試']);
+  assert.deepEqual(ui.readScales, [1, 2, 2]);
+});
+
+test('open-chat by title: a name that reads right the first time is not read larger', () => {
+  const ui = sections();
+  openChatCommand(makeCtx(ui), { chat: 'Keep Memo' });
+  assert.deepEqual(ui.readScales, [1, 1]);
+});
+
+test('open-chat by title: a name with a slip in it at every size is opened, and the result says so', () => {
+  const chats = ['ACME-樣品-甲乙丙Kiwi', 'Kiwi Club'];
+  const slip = (name) => name.replace('丙', '內');
+  const ui = sections({ chats, titleWidth: 22, misread: slip });
+  const out = openChatCommand(makeCtx(ui), { chat: chats[0] });
+  assert.equal(out.chat.title, chats[0]);
+  assert.equal(out.chat.near, true);
+  assert.deepEqual(ui.rowClicks, [`Chats:${chats[0]}`]);
+  // Every size was tried before the slip was accepted, and a second read agreed.
+  assert.deepEqual(ui.readScales, [1, 2, 3, 1]);
+  // Larger, it reads right: then it is no near match.
+  const better = sections({ chats, titleWidth: 22, misread: (name, scale) => (scale < 3 ? slip(name) : name) });
+  assert.equal('near' in openChatCommand(makeCtx(better), { chat: chats[0] }).chat, false);
+  assert.deepEqual(better.readScales, [1, 2, 3, 3]);
+});
+
+test('send-text by title: a near row that opens another chat types nothing', () => {
+  // The search lists only a longer name, one character more: the header then shows it is another chat.
+  for (const headerNamed of [true, false]) {
+    const ui = sections({ chats: ['A Sample Print Shop 1'], titleWidth: 22, headerNamed });
+    assert.throws(() => sendTextCommand(makeCtx(ui), { chat: 'Sample Print Shop 1', text: 'hello', key: 'k1', logDir: tempDir('log') }), { code: 'WRONG_CHAT' });
+    assert.deepEqual(ui.sent, []);
+    assert.equal(ui.input, '');
+  }
+});
+
+test('send-text by title: LINE\'s own name for the open chat must be the title to the letter', () => {
+  // Only "Keep Memo 2" exists, and it is open or found by the search: it is not "Keep Memo".
+  for (const title of ['Keep Memo 2', 'Other']) {
+    const ui = sections({ title, chats: ['Keep Memo 2'] });
+    assert.throws(() => sendTextCommand(makeCtx(ui), { chat: 'Keep Memo', text: 'hello', key: 'k1', logDir: tempDir('log') }), { code: 'WRONG_CHAT' });
+    assert.deepEqual(ui.sent, []);
+  }
+  // A prefix the caller asked for still counts.
+  const ui = sections({ chats: ['Keep Memo 2'] });
+  assert.equal(openChatCommand(makeCtx(ui), { chat: 'Keep Memo', titleMatch: 'prefix' }).chat.title, 'Keep Memo 2');
+});
+
+test('open-chat by title: a name misread at every size is not found, and nothing is clicked', () => {
+  const ui = sections({ misread: (name) => name.replace('Kiwi', 'Xqzv') });
+  assert.throws(() => openChatCommand(makeCtx(ui), { chat: 'ACME-Kiwi Test 測試' }), (e) => {
+    assert.equal(e.code, 'CHAT_NOT_FOUND');
+    assert.deepEqual(e.details.seen, ['ACME-Xqzv Te…']);
+    assert.equal(e.details.search.cleared, true);
     return true;
   });
+  assert.ok(ui.readScales.includes(3));
   assert.deepEqual(ui.rowClicks, []);
   assert.equal(ui.title, 'Other');
-  assert.equal(ui.search.value, '');
+});
+
+test('open-chat by title: "No results" is not read again larger', () => {
+  const ui = sections();
+  assert.throws(() => openChatCommand(makeCtx(ui), { chat: 'Nobody Here' }), { code: 'CHAT_NOT_FOUND' });
+  assert.deepEqual([...new Set(ui.readScales)], [1]);
+});
+
+test('open-chat by title, LINE 26.6: a control under the name (not a row) is never clicked', () => {
+  // A small button over the list, and one as wide as the list but only as high as a section's header.
+  for (const sectionRowFrame of [{ x: 200, y: 100, w: 40, h: 40 }, { x: 0, y: 94, w: 300, h: 34 }]) {
+    const ui = sections({ sectionRowRole: 'AXButton', sectionRowFrame });
+    assert.throws(() => openChatCommand(makeCtx(ui), { chat: 'Keep Memo' }), (e) => {
+      assert.equal(e.code, 'SEARCH_FAILED');
+      assert.equal(e.details.hit, 'AXButton');
+      return true;
+    });
+    assert.deepEqual(ui.rowClicks, []);
+    assert.equal(ui.title, 'Other');
+    assert.equal(ui.search.value, '');
+  }
+});
+
+test('open-chat by title, LINE 26.7: a button that is the whole row is the row', () => {
+  const ui = sections({ sectionRowRole: 'AXButton' });
+  assert.equal(openChatCommand(makeCtx(ui), { chat: 'Keep Memo' }).chat.title, 'Keep Memo');
+  assert.deepEqual(ui.rowClicks, ['Chats:Keep Memo']);
 });
 
 test('open-chat by title, LINE 26.6: under the name may be the chat list itself, but no other list', () => {
@@ -241,12 +361,29 @@ test('list-chats: the names in each query\'s Chats section; nothing opened; the 
   ]);
   assert.equal(out.results[0].searched, true);
   assert.deepEqual(out.results[1].chats, []);
+  assert.deepEqual(out.results[1].messages, []);
   assert.equal(out.results[1].none, true);
   assert.deepEqual(ui.rowClicks, []);
   assert.equal(ui.title, 'Other');
   assert.equal(out.search.cleared, true);
   assert.equal(ui.search.value, '');
   assert.equal(out.frontRestored, true);
+});
+
+test('list-chats: the chats whose messages match are listed apart, and none is opened', () => {
+  const ui = sections({ messageHits: ['Alice Sample', 'ACME-Kiwi Test 測試'] });
+  const out = listChatsCommand(makeCtx(ui), { query: ['Kiwi', 'Nobody'] });
+  assert.deepEqual(out.results[0].chats.map((c) => c.title), ['ACME-Kiwi Te', 'Kiwi Club']);
+  assert.deepEqual(out.results[0].messages, [
+    { title: 'Alice Sample', truncated: false },
+    { title: 'ACME-Kiwi Te', truncated: true },
+  ]);
+  // No chat has the name, but messages match: that is an answer, not "No results".
+  assert.deepEqual(out.results[1].chats, []);
+  assert.deepEqual(out.results[1].messages.map((c) => c.title), ['Alice Sample', 'ACME-Kiwi Te']);
+  assert.equal(out.results[1].none, false);
+  assert.deepEqual(ui.rowClicks, []);
+  assert.equal(ui.title, 'Other');
 });
 
 test('list-chats: text set through AX that does not search is typed, for this and later queries', () => {

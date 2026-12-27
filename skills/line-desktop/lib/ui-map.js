@@ -44,9 +44,12 @@ export const ROW_CLICK_ROLES = new Set(['AXRow', 'AXCell', 'AXStaticText']);
 // element under such a row then has no role, or is the list itself (live run 11, 29 Nov 2026).
 // A row read from the screen may therefore be clicked on its name with those too, and only
 // there: the point is on text OCR read as the chat's name, inside the chat list, a list under it
-// must be the chat list (same frame), and the chat's header title is checked afterwards. Buttons
-// over the list (Create chat) keep their role and are refused.
-export const SEARCH_ROW_CLICK_ROLES = new Set([...ROW_CLICK_ROLES, '', 'AXList']);
+// must be the chat list (same frame), and the chat's header title is checked afterwards. LINE 26.7
+// reports a whole row as a button without a name about one time in six (27 Dec 2026): a button
+// as wide as the list and of a row's height is the row. Any other button (Create chat, a section's
+// header, See more) is refused.
+export const SEARCH_ROW_CLICK_ROLES = new Set([...ROW_CLICK_ROLES, '', 'AXList', 'AXButton']);
+export const SEARCH_ROW_BUTTON = { minH: 50, maxH: 100 };
 export const POPUP_CLICK_ROLES = new Set(['AXButton', 'AXGroup', 'AXStaticText', 'AXUnknown', 'AXWindow', 'AXScrollArea']);
 // The chat menu button and its menu's items: LINE's own window, never a text box or link.
 export const MENU_BUTTON_ROLES = new Set(['AXButton', 'AXMenuButton', 'AXGroup', 'AXSplitGroup', 'AXUnknown', 'AXImage', 'AXWindow']);
@@ -74,6 +77,11 @@ export const SEARCH_ROWS = {
   minPrefix: 4,
   minConfidence: 0.3,
   maxRows: 40,
+  // How large the list's picture is read, in the order tried: larger only when no name matches.
+  scales: [1, 2, 3],
+  // How much of a name OCR may misread and still be it: one character in five, three at most.
+  charsPerSlip: 5,
+  maxSlips: 3,
 };
 
 // Menu-bar items, as title patterns: View > Chats shows the chat list (and its search box).

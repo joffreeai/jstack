@@ -31,8 +31,8 @@ export const USAGE = `line-desktop: drive the LINE desktop app on this Mac. Ever
 
 TARGET is one of --chat TITLE, --id LINE_ID (@id for official accounts) or --link URL.
 With --id or --link, send-text and send-files also need --expect-title (the chat title).
-list-chats types each query into the chat-list search and prints the chat titles it shows,
-read from the screen; it opens no chat.
+list-chats types each query into the chat-list search and prints the chats whose name matches
+and those whose messages do, read from the screen; it opens no chat.
 Commands that drive LINE also take --min-idle S (default 60), --wake (wake a sleeping
 display if the Mac is unlocked), --stay (leave LINE in front) and --title-match exact|prefix.
 send-files drags the files onto the chat (--via drop, the default); --via picker uses LINE's

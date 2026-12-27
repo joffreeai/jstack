@@ -1,3 +1,4 @@
+import { editDistance } from './file-bubble.js';
 import { ocrKey, ocrMatches } from './ocr.js';
 import { SEARCH_ROWS, TEXT } from './ui-map.js';
 
@@ -7,10 +8,17 @@ import { SEARCH_ROWS, TEXT } from './ui-map.js';
 // role (live run 11, 29 Nov 2026), so the rows are worked out from the text OCR found in the
 // list. Pure: lines are OCR lines in screen points, listFrame is the chat list's frame.
 
-function sectionName(text) {
+// The section a header names, or null when the text is no header. OCR slips in a header too
+// ("Messaces 1/", "Messag9s 3": 27 Dec 2026), and a header that is missed puts its rows under
+// the section above it. So a word of the right length, one character off, counts when a number
+// follows it.
+function headerSection(text) {
   if (TEXT.chatsSection.test(text)) return 'chats';
   if (TEXT.messagesSection.test(text)) return 'messages';
-  return 'other';
+  if (TEXT.searchSection.test(text)) return 'other';
+  const word = /^([a-z0-9]+)\s*\d+\W*$/i.exec(text)?.[1].toLowerCase() ?? '';
+  const oneOff = (name) => word.length === name.length && [...name].filter((c, i) => c !== word[i]).length === 1;
+  return ['chats', 'messages'].find(oneOff) ?? null;
 }
 
 // A name as a row shows it: LINE cuts a long one short with an ellipsis (OCR reads "…", "..."
@@ -56,8 +64,9 @@ export function rowsFromText(lines, listFrame, cfg = SEARCH_ROWS) {
   );
   const text = (l) => String(l.text).trim();
   const headers = usable
-    .filter((l) => dx(l) <= cfg.headerMaxX && TEXT.searchSection.test(text(l)))
-    .map((l) => ({ y: l.box.y, section: sectionName(text(l)) }))
+    .filter((l) => dx(l) <= cfg.headerMaxX)
+    .map((l) => ({ y: l.box.y, section: headerSection(text(l)) }))
+    .filter((h) => h.section)
     .sort((a, b) => a.y - b.y);
   const sectionAt = (y) => {
     let s = headers.length ? 'other' : 'unknown';
@@ -100,10 +109,21 @@ function bare(s) {
     .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
 }
 
+// A name with slips of OCR inside it. More may slip than in a file name: LINE's own search chose
+// these rows by the title, and after such a row the chat's header must show it to the letter. Of a
+// name LINE cut short, only what it shows counts.
+function nearName(row, want, cfg) {
+  const shown = ocrKey(bare(row.title));
+  const whole = row.truncated ? want.slice(0, shown.length) : want;
+  const slips = Math.min(cfg.maxSlips, Math.floor([...whole].length / cfg.charsPerSlip));
+  return slips > 0 && editDistance(shown, whole) <= slips;
+}
+
 // The row that opens the chat titled `title`. Only rows that list chats by name count: never
 // the Messages section, which lists chats whose messages match. A row that reads exactly wins;
 // a noisy read, or a name LINE cut short ("Sample Shop Ta…"), counts only when it is the one
-// candidate. The chat's header title is checked after the click either way.
+// candidate. Last comes the one name with slips of OCR inside it, marked `near`. The chat's
+// header title is checked after the click either way; after a `near` row, to the letter.
 export function pickSearchRow(rows, title, mode = 'exact', cfg = SEARCH_ROWS) {
   const pool = (rows ?? []).filter((r) => r?.title && (r.section === 'chats' || r.section === 'unknown'));
   const whole = pool.filter((r) => !r.truncated);
@@ -118,7 +138,9 @@ export function pickSearchRow(rows, title, mode = 'exact', cfg = SEARCH_ROWS) {
     if ([...shown].length < cfg.minPrefix) return false;
     return want.startsWith(shown) || (mode === 'prefix' && shown.startsWith(want));
   });
-  return cut.length === 1 ? cut[0] : null;
+  if (cut.length || mode !== 'exact') return cut.length === 1 ? cut[0] : null;
+  const near = pool.filter((r) => nearName(r, want, cfg));
+  return near.length === 1 ? { ...near[0], near: true } : null;
 }
 
 // The names a search showed, for an error or a listing: a name LINE cut short ends in "…".

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pickHeaderTitle } from '../lib/header-title.js';
+import { headerTitle, pickHeaderTitle } from '../lib/header-title.js';
 
 // LINE 26.6 names a header button after the chat; OCR also reads the icons beside the title
 // (live run 11, 29 Nov 2026: "D Keep Memo G"). Names are invented.
@@ -24,4 +24,10 @@ test('pickHeaderTitle: icons never stand for the title; with no agreement OCR st
   // Nothing read: nothing to agree with.
   assert.equal(pickHeaderTitle(null, ['Keep Memo']), null);
   assert.equal(pickHeaderTitle('', ['Keep Memo']), '');
+});
+
+test('headerTitle: says whether the name is LINE\'s own text or only what OCR read', () => {
+  assert.deepEqual(headerTitle('D Keep Memo G', ['Keep Memo', 'More']), { title: 'Keep Memo', named: true });
+  assert.deepEqual(headerTitle('Keep Memo G', ['Mute chat']), { title: 'Keep Memo G', named: false });
+  assert.deepEqual(headerTitle(null, ['Keep Memo']), { title: null, named: false });
 });
