@@ -3,6 +3,7 @@ import { LineError } from '../errors.js';
 import { prepareLogDir } from '../logdir.js';
 import { SendAttempt, argsHash, checkHalt, decide, keyState, readRecords, writeHalt } from '../sendlog.js';
 import { Session } from '../session.js';
+import { normalizeTitle } from '../text.js';
 import { FRIEND_POPUP_TITLES } from '../ui-map.js';
 
 // After these, every later send with the same log dir refuses until clear-halt.
@@ -90,7 +91,7 @@ export function checkNoNewDialog(ctx, session) {
 }
 
 export function requireExpectTitle(target, opts, command) {
-  if (target.kind === 'url' && !opts.expectTitle) {
+  if (target.kind === 'url' && !normalizeTitle(opts.expectTitle)) {
     throw new LineError('USAGE', `${command} with --id or --link needs --expect-title, so nothing goes to the wrong chat`);
   }
 }

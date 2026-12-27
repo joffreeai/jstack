@@ -6,6 +6,7 @@ import { LineError } from './errors.js';
 export const UNVERIFIED = {
   sendFilesPicker: 'send-files --via picker (LINE\'s file picker)',
   addPersonalFriend: 'add-friend that presses Add for a personal account (a LINE ID without @, or a link that does not name one)',
+  addFriendOnTablet: 'add-friend on the virtual tablet that presses Add',
 };
 
 // The refusal for an unverified path, or null when it may run.

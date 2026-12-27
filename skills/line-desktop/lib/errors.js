@@ -2,7 +2,7 @@
 // `stop: true` means: stop the whole batch and tell the user; do not try the next item.
 
 export const CODES = {
-  USAGE: { action: 'Fix the command line. Run `line-desktop help` for the options.' },
+  USAGE: { action: 'Fix the command line: `help` lists the options.' },
   EXPERIMENTAL: {
     action:
       'This path has not passed a live test on the user\'s Mac yet (details.unverified says which). Use a verified path, such as read --ocr; pass --experimental only for a test the user approved.',
@@ -33,6 +33,7 @@ export const CODES = {
 
   // chats
   CHAT_NOT_FOUND: { action: 'No chat with that title. Check the title as LINE shows it, or open the chat by LINE ID.' },
+  CHAT_AMBIGUOUS: { action: 'More than one chat or contact has that title, so none was opened. Use --id or --link with --expect-title.' },
   SEARCH_FAILED: {
     action:
       'The chat-list search box could not be used, so nothing was typed in any chat. Open the chat by --id or --link with --expect-title, or run ax-dump and update lib/ui-map.js.',
@@ -43,7 +44,7 @@ export const CODES = {
   },
   NOT_FRIEND: { action: 'The link opened the Friend search popup: this account is not a friend yet. Use add-friend first.' },
   USER_NOT_FOUND: {
-    action: 'LINE says "User not found." for this link. Ask the user to add the account from a phone; it then syncs to the Mac.',
+    action: 'LINE shows no account for this link. Check it; if it is right, ask the user to add the account from a phone: it then syncs to the Mac.',
   },
   LINK_UNSUPPORTED: { action: 'Use a LINE ID (@id for official accounts) or a line://ti/p/ or https://line.me/ti/p/ link.' },
 
@@ -191,6 +192,12 @@ export const CODES = {
   TABLET_TOOLS_MISSING: { action: 'Android\'s command-line tools are not where this tool looks for them (details in the message). Install them, or set ANDROID_HOME.' },
   TABLET_FAILED: { action: 'The virtual tablet did not do what it was told (details). Run `line-tablet stop`, then `line-tablet start`, and try again.' },
   TABLET_NO_LINE: { action: 'LINE is not installed on the virtual tablet. Install it first.' },
+  TABLET_OFFLINE: { action: 'Check that the Mac is online. If it is, run `line-tablet stop`: the next command starts the tablet again.' },
+  TABLET_SIGNED_OUT: { stop: true, action: 'Run `line-tablet sign-in` and give the user its link: he scans the code there with LINE on his phone.' },
+  TABLET_SCREEN: {
+    action:
+      'LINE on the tablet showed a screen this tool does not know. With --log-dir, details.screenshot is a picture of it: look at it, then try again. If it repeats, lib/android/line.js needs a change.',
+  },
   TABLET_EXISTS: {
     action:
       'The virtual tablet already exists and was left untouched so an existing LINE sign-in is not lost. Remove it by hand only if you mean to start over.',

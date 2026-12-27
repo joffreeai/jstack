@@ -178,7 +178,7 @@ const FILM_REACH = 260;
 const onMySide = (lines, frame) => (lines ?? []).filter((l) => l?.box && sideOf(l.box, frame) === 'right');
 
 // The length a line shows, in seconds; null for any other text.
-function shownSeconds(text) {
+export function shownSeconds(text) {
   const m = bare(text).match(LENGTH);
   return m ? (Number(m[1] ?? 0) * 60 + Number(m[2])) * 60 + Number(m[3]) : null;
 }

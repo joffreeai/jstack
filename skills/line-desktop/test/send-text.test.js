@@ -48,7 +48,9 @@ test('key and log dir are required; --id/--link also need --expect-title', () =>
   const { ctx, logDir } = setup();
   assert.throws(() => sendTextCommand(ctx, { chat: 'A', text: 'x', logDir }), { code: 'USAGE' });
   assert.throws(() => sendTextCommand(ctx, { chat: 'A', text: 'x', key: 'k' }), { code: 'LOG_DIR_REQUIRED' });
-  assert.throws(() => sendTextCommand(ctx, { id: '@shop1', text: 'x', key: 'k', logDir }), { code: 'USAGE' });
+  for (const expectTitle of [undefined, '', '  ']) {
+    assert.throws(() => sendTextCommand(ctx, { id: '@shop1', expectTitle, text: 'x', key: 'k', logDir }), { code: 'USAGE' });
+  }
   assert.throws(() => sendTextCommand(ctx, { chat: 'A', key: 'k', logDir }), { code: 'USAGE' });
   assert.throws(() => sendTextCommand(ctx, { chat: 'A', text: '   ', key: 'k', logDir }), { code: 'USAGE' });
 });
