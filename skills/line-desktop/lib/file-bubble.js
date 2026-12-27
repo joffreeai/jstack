@@ -1,10 +1,10 @@
-import { classifyLine, sideOf } from './ocr-read.js';
-import { parseTime } from './parse-chat.js';
+import { bare, classifyLine, sideOf, timeOf } from './ocr-read.js';
 import { TEXT } from './ui-map.js';
 
-// Did LINE show a file bubble for each file sent? Read from OCR lines of the message area (boxes
-// in screen points, lib/ocr.js): a file bubble shows the file's name, with its size or expiry
-// below it, on my side of the chat (the right). Pure functions; the command takes the pictures.
+// Did LINE show a bubble for each file sent? Read from OCR lines of the message area (boxes in
+// screen points, lib/ocr.js), on my side of the chat (the right): a file bubble shows the file's
+// name, with its size or expiry below it; a film shows its length instead. Pure functions; the
+// command takes the pictures.
 
 // A file name as OCR may read it: width, case, spaces and punctuation aside, and look-alike
 // characters folded together (l, I, 1, | and !; o and 0).
@@ -41,7 +41,7 @@ export function editDistance(a, b) {
 
 // `got` reads as `want` with at most `typos` slips inside it, once up to NOISE stray characters
 // are taken off its two ends together.
-function closeEnough(got, want, typos) {
+export function closeEnough(got, want, typos) {
   for (let s = 0; s <= NOISE; s++) {
     for (let e = 0; s + e <= NOISE; e++) {
       const core = got.slice(s, got.length - e);
@@ -109,8 +109,6 @@ function myTimeLines(lines, frame) {
   return (lines ?? []).filter((l) => l?.text?.trim() && l.box && classifyLine(l, frame) === 'time' && sideOf(l.box, frame) === 'right');
 }
 
-const READ_MARK = /^(read|已讀|既読)\s*(\d+\s+)?/i;
-
 // The time of the bubble whose first line is `line`: the nearest time label left of the bubble,
 // from that line down to the bubble's bottom (LINE 26.6: 48 to 60 points below a file's name).
 // "HH:MM", or null.
@@ -118,9 +116,7 @@ function bubbleTime(line, times, reach = 80) {
   const near = times
     .filter((t) => t.box.y >= line.box.y - 4 && t.box.y <= line.box.y + reach && t.box.x + t.box.w <= line.box.x + 4)
     .sort((a, b) => a.box.y - b.box.y);
-  if (!near.length) return null;
-  const text = near[0].text.trim();
-  return parseTime(text) ?? parseTime(text.replace(READ_MARK, ''));
+  return near.length ? timeOf(near[0].text) : null;
 }
 
 // How many of my bubbles read as `name` and show one of `minutes` as their time.
@@ -130,14 +126,16 @@ function timedHits(mine, times, name, minutes) {
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
-// The minutes ("HH:MM", local time) LINE may show beside a message sent at `seconds`: that
-// minute and the ones before and after it, since a send can fall on either side of a minute's
-// turn.
-export function minutesAround(seconds) {
-  return [-60, 0, 60].map((d) => {
-    const t = new Date((seconds + d) * 1000);
-    return `${pad2(t.getHours())}:${pad2(t.getMinutes())}`;
-  });
+// The minutes ("HH:MM", local time) LINE may show beside a message sent between `from` and `to`
+// (seconds): those minutes and the ones before and after them, since a send can fall on either
+// side of a minute's turn. For an upload that took from 9:41 PM to 9:43 PM, LINE showed 9:42 PM.
+export function minutesAround(from, to = from) {
+  const minutes = new Set();
+  for (let s = from - 60; s < to + 120; s += 60) {
+    const t = new Date(Math.min(s, to + 60) * 1000);
+    minutes.add(`${pad2(t.getHours())}:${pad2(t.getMinutes())}`);
+  }
+  return [...minutes];
 }
 
 // For each file name: is there a new bubble with it? `before` and `after` are OCR lines of the
@@ -166,4 +164,54 @@ export function fileBubbles(before, after, frame, names, { perFile = 3, sentAt =
     (newest && (counted || timed) ? seen : missing).push(name);
   }
   return { seen, missing };
+}
+
+// A film LINE can play stands in the chat as its first picture: its length in the middle
+// ("02:18"), my time label beside its bottom, and no name anywhere (LINE 26.7, live run 14, 27
+// Dec 2026). While LINE uploads it there is neither length nor time: a bar under the picture
+// says how far it is ("36%"). So a length with a time is a film that has arrived.
+const LENGTH = /^(?:(\d{1,2}):)?(\d{1,2}):([0-5]\d)$/;
+const PERCENT = /^(\d{1,3})\s*%[\s×✕x]*$/i;
+// From the length down to the time label: 134 to 138 points for an upright film.
+const FILM_REACH = 260;
+
+const onMySide = (lines, frame) => (lines ?? []).filter((l) => l?.box && sideOf(l.box, frame) === 'right');
+
+// The length a line shows, in seconds; null for any other text.
+function shownSeconds(text) {
+  const m = bare(text).match(LENGTH);
+  return m ? (Number(m[1] ?? 0) * 60 + Number(m[2])) * 60 + Number(m[3]) : null;
+}
+
+// LINE shows whole seconds: 58.4 s reads "00:58".
+const sameLength = (a, b) => a !== null && Math.abs(a - b) < 1;
+
+// How many of my films are `seconds` long and show one of `minutes` as their time.
+function filmHits(lines, frame, seconds, minutes) {
+  const times = myTimeLines(lines, frame);
+  return onMySide(lines, frame).filter((l) => sameLength(shownSeconds(l.text), seconds) && minutes.includes(bubbleTime(l, times, FILM_REACH))).length;
+}
+
+// Has every file arrived? `files`: { name, seconds } (a film's length, lib/video-length.js; null
+// for any other file). A file counts by its name (fileBubbles); a film also by its length and a
+// time among `sentAt`, when there are more of those than before: one more for each film of that
+// length. Returns { seen, missing, films } (names; `films`: those LINE shows as a film).
+export function sentBubbles(before, after, frame, files, { sentAt }) {
+  const named = fileBubbles(before, after, frame, files.map((f) => f.name), { sentAt }).seen;
+  const arrived = ({ name, seconds }) => {
+    if (!seconds || named.includes(name)) return false;
+    const alike = files.filter((f) => f.seconds && sameLength(f.seconds, seconds)).length;
+    return filmHits(after, frame, seconds, sentAt) - filmHits(before, frame, seconds, sentAt) >= alike;
+  };
+  const films = files.filter(arrived).map((f) => f.name);
+  const seen = files.map((f) => f.name).filter((n) => named.includes(n) || films.includes(n));
+  return { seen, missing: files.map((f) => f.name).filter((n) => !seen.includes(n)), films };
+}
+
+// How far LINE's upload is, in percent: the lowest "36%" on my side, when there are more of them
+// than before the send. Null when LINE shows no upload.
+export function uploadPercent(before, after, frame) {
+  const shown = (lines) => onMySide(lines, frame).filter((l) => PERCENT.test(bare(l.text)));
+  const now = shown(after).sort((a, b) => a.box.y - b.box.y);
+  return now.length > shown(before).length ? Number(bare(now.at(-1).text).match(PERCENT)[1]) : null;
 }

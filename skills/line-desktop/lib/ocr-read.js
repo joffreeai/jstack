@@ -7,14 +7,28 @@ import { TEXT } from './ui-map.js';
 
 // 'Read' (with a count in groups) beside the time of my messages.
 const READ_PREFIX = /^(read|已讀|既読)\s*(\d+\s+)?/i;
+// What OCR may read beside a small label: the edge of a button, the end of a bar, a play sign
+// ("9:19 PM|", "• 61%": live run 14, 27 Dec 2026).
+const STRAY = /^[\s|｜•·■→>▶►]+|[\s|｜•·■→>▶►]+$/g;
 // A centred line that names a day: 11/13, 11.13, 11月13日, Nov 13, or a weekday with a number.
 const DATE_HINT = /\d{1,2}[/.月]\d{1,2}|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b.*\d|星期|週/i;
+
+// A small label's own text, without the stray marks around it.
+export function bare(text) {
+  return String(text ?? '').replace(STRAY, '');
+}
+
+// The clock time a line shows ("HH:MM"), with or without a read mark; null for any other text.
+export function timeOf(text) {
+  const label = bare(text);
+  return parseTime(label) ?? parseTime(label.replace(READ_PREFIX, ''));
+}
 
 // What one OCR line is: a time, a read mark, a date or notice (centred), or message text.
 export function classifyLine(line, frame) {
   const text = line.text.trim();
   if (TEXT.readMark.test(text)) return 'read';
-  if (parseTime(text) !== null || parseTime(text.replace(READ_PREFIX, '')) !== null) return 'time';
+  if (timeOf(text) !== null) return 'time';
   const mid = frame.x + frame.w / 2;
   const centred = Math.abs(line.box.x + line.box.w / 2 - mid) <= frame.w * 0.08 && line.box.w <= frame.w * 0.6;
   if (centred) return TEXT.dayWord.test(text) || parseDate(text) || DATE_HINT.test(text) ? 'date' : 'notice';
@@ -70,7 +84,7 @@ export function messagesFromOcr(lines, frame, { title = null, minConfidence = 0.
       .filter((b) => b.side && !b.time && Math.abs(tb - b.bottom) <= 22)
       .filter((b) => (b.side === 'left' ? t.box.x >= b.right - 4 : t.box.x + t.box.w <= b.left + 4))
       .sort((a, b) => Math.abs(tb - a.bottom) - Math.abs(tb - b.bottom))[0];
-    if (best) best.time = t.text.replace(READ_PREFIX, '');
+    if (best) best.time = bare(t.text).replace(READ_PREFIX, '');
   }
 
   const oneToOne = Boolean(title) && !/[(（]\d+[)）]\s*$/.test(title);

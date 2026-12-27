@@ -169,7 +169,9 @@ export async function main(argv, { stdout = process.stdout, ctx = defaultContext
     if (parsed.name === 'build-helper') {
       if (platform !== 'darwin') throw new LineError('UNSUPPORTED_PLATFORM', 'the helper builds on macOS only');
       const { helperPath } = await import('./macos/helper.js');
-      result = { ok: true, helper: helperPath() };
+      const helper = helperPath();
+      (await makeUI()).readyOcr();
+      result = { ok: true, helper };
     } else {
       if (parsed.spec.ui) {
         if (platform !== 'darwin') throw new LineError('UNSUPPORTED_PLATFORM', 'LINE is driven on macOS only');

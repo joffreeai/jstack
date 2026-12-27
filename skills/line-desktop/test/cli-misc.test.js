@@ -59,6 +59,21 @@ test('main: commands that drive LINE refuse to run off macOS; log commands still
   assert.deepEqual(st.json().keys, []);
 });
 
+test('build-helper also has macOS prepare its text recognition for the build', async () => {
+  const before = process.env.LINE_DESKTOP_HELPER;
+  process.env.LINE_DESKTOP_HELPER = '/invented/line-ax'; // nothing to build
+  try {
+    const ui = new FakeUI();
+    const out = capture();
+    assert.equal(await main(['build-helper'], { stdout: out.stream, ctx: makeCtx(null), makeUI: () => ui, platform: 'darwin' }), 0);
+    assert.equal(out.json().helper, '/invented/line-ax');
+    assert.deepEqual(ui.calls, ['readyOcr']);
+  } finally {
+    if (before === undefined) delete process.env.LINE_DESKTOP_HELPER;
+    else process.env.LINE_DESKTOP_HELPER = before;
+  }
+});
+
 test('help prints the usage text', async () => {
   const out = capture();
   assert.equal(await main(['help'], { stdout: out.stream }), 0);

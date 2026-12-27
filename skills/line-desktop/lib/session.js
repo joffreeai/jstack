@@ -28,22 +28,33 @@ export class Session {
     return new LineError(p.code, `${prefix}${p.message}`, { problems: decision.problems });
   }
 
+  // The Mac is free to take over: the probe that says so, or the refusal.
+  free() {
+    const decide = (p) => this.decide(p);
+    let { probe, decision } = look(this.ctx, decide);
+    if (this.wake && onlyAsleep(decision)) {
+      this.ui.wakeDisplay();
+      this.noteInput(this.ctx.now());
+      this.ctx.sleep(1500);
+      ({ probe, decision } = look(this.ctx, decide));
+    }
+    if (!decision.ok) throw this.refuse(decision);
+    return probe;
+  }
+
   begin() {
     this.lock = acquireUiLock({ dir: this.ctx.stateDir, command: this.command });
     try {
-      const decide = (p) => this.decide(p);
-      let { probe, decision } = look(this.ctx, decide);
-      if (this.wake && onlyAsleep(decision)) {
-        this.ui.wakeDisplay();
-        this.noteInput(this.ctx.now());
-        this.ctx.sleep(1500);
-        ({ probe, decision } = look(this.ctx, decide));
-      }
-      if (!decision.ok) throw this.refuse(decision);
+      this.free();
+      this.ui.holdDisplay();
+      // Before LINE comes to the front, because it can take minutes. The user may be back by then,
+      // so look again; and the lock's time counts from here.
+      this.ui.readyOcr();
+      const probe = this.free();
+      this.lock.refresh();
       this.front = probe.frontmost ?? null;
       this.screenRecording = Boolean(probe.screenRecording);
       this.ui.canOcr = this.screenRecording;
-      this.ui.holdDisplay();
       this.ui.hooks = {
         beforeInput: () => this.checkpoint(),
         afterInput: (t) => this.noteInput(t),

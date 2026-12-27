@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyLine, messagesFromOcr } from '../lib/ocr-read.js';
+import { classifyLine, messagesFromOcr, timeOf } from '../lib/ocr-read.js';
 
 // An invented message area: x 300..900, y 60..620. Theirs start near the left (after the
 // avatar), mine end near the right edge. Times sit beside the bubble's bottom.
@@ -18,6 +18,15 @@ test('classifyLine: times, read marks, centred dates and notices, message text',
   assert.equal(classifyLine(l('11月13日 星期五', 560, 70, 80, 14), frame), 'date');
   assert.equal(classifyLine(l('Sample Shop unsent a message', 520, 70, 160, 14), frame), 'notice');
   assert.equal(classifyLine(l('Hello there', 360, 100), frame), 'text');
+});
+
+test('timeOf: a time with a read mark or a stray mark beside it (live run 14); a question about a time stays text', () => {
+  for (const t of ['9:19 PM', '9:19 PM|', '• 21:19', 'Read 9:19 PM', '已讀 21:19 |']) assert.equal(timeOf(t), '21:19', t);
+  for (const t of ['9:19?', '(9:19)', '9:19 PM ok', '36%', '']) assert.equal(timeOf(t), null, t);
+  assert.equal(classifyLine(l('9:19 PM|', 700, 300, 60), frame), 'time');
+  assert.equal(classifyLine(l('9:19?', 700, 300, 60), frame), 'text');
+  const out = messagesFromOcr([l('See you there', 740, 300), l('9:19 PM|', 690, 302, 40)], frame, { title: 'Jane Doe' });
+  assert.deepEqual(out, [{ date: null, time: '9:19 PM', sender: 'me', text: 'See you there' }]);
 });
 
 test('messagesFromOcr: bubbles by side, lines of one bubble joined, times attached', () => {

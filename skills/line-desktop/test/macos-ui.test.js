@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { LineError } from '../lib/errors.js';
 import { MacUI } from '../lib/macos/ui.js';
+import { UI_LOCK_STALE_MS } from '../lib/state.js';
+import { OCR_LANGUAGES } from '../lib/ui-map.js';
 import { fakeClock } from './helpers/fake-ui.js';
 
 // The adapter with a scripted helper: checks the order of steps, not LINE itself.
@@ -69,6 +71,15 @@ test('chatTitle reads the band between the top of the split view and the message
   const shot = runs.find((r) => r[0].endsWith('screencapture'));
   assert.equal(shot[3], '374,96,756,55');
   assert.equal(fs.existsSync(ocrArgs.png), false);
+});
+
+test('readyOcr: the languages the tool reads, and minutes to do it, but fewer than the UI lock lasts', () => {
+  const { ui, calls, runs } = makeUI({ 'ocr-ready': () => ({ ok: true, read: ['Test'] }) });
+  ui.readyOcr();
+  const [command, args, opts] = calls[0];
+  assert.deepEqual([command, args], ['ocr-ready', { languages: OCR_LANGUAGES }]);
+  assert.ok(opts.timeout >= 5 * 60_000 && opts.timeout < UI_LOCK_STALE_MS, `${opts.timeout} ms`);
+  assert.deepEqual(runs, []); // no picture of the screen
 });
 
 test('activateLine reopens a closed LINE window', () => {

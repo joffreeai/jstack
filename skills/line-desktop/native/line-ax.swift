@@ -18,7 +18,7 @@ import Vision
 
 let lineBundleID = "jp.naver.line.mac"
 let panelServiceBundleID = "com.apple.appkit.xpc.openAndSavePanelService"
-let helperVersion = "3"
+let helperVersion = "4"
 
 // MARK: - Output and arguments
 
@@ -428,6 +428,18 @@ func postMouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, _ cli
   e.post(tap: .cghidEventTap)
 }
 
+// The bundle ID of a running app. macOS can fail to name one for a moment (27 Dec 2026: a click on
+// LINE was refused as "not on LINE", with LINE's own process id), so the path of its program is
+// asked next: that needs no other process to answer.
+func bundleID(_ pid: pid_t) -> String {
+  if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { return id }
+  var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+  guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return "" }
+  let program = String(cString: buffer)
+  guard let app = program.range(of: ".app/", options: .backwards) else { return "" }
+  return Bundle(path: program[..<app.lowerBound] + ".app")?.bundleIdentifier ?? ""
+}
+
 // What is under a point: used to make sure a click lands on LINE (or its file picker).
 func elementAt(_ p: CGPoint) -> AXUIElement? {
   let sys = AXUIElementCreateSystemWide()
@@ -443,7 +455,7 @@ func hitInfo(_ p: CGPoint) -> [String: Any] {
   let owner = pid(of: el)
   d["found"] = true
   d["pid"] = Int(owner)
-  d["bundleId"] = NSRunningApplication(processIdentifier: owner)?.bundleIdentifier ?? ""
+  d["bundleId"] = bundleID(owner)
   var roles: [String] = []
   var cur: AXUIElement? = asElement(attribute(el, "AXParent"))
   while let c = cur, roles.count < 12 {
@@ -713,11 +725,7 @@ func upscaled(_ img: CGImage, _ scale: Int) -> CGImage {
   return ctx.makeImage() ?? img
 }
 
-func recognizeText(_ a: Args) -> [String: Any] {
-  let url = URL(fileURLWithPath: a.need("png"))
-  guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-        let raw = CGImageSourceCreateImageAtIndex(src, 0, nil) else { fail("IMAGE", "could not read the image") }
-  let img = upscaled(raw, max(1, min(4, a.int("scale") ?? 1)))
+func textLines(in img: CGImage, _ a: Args) -> [VNRecognizedTextObservation] {
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.usesLanguageCorrection = false
@@ -728,9 +736,17 @@ func recognizeText(_ a: Args) -> [String: Any] {
   } catch {
     fail("OCR_FAILED", "text recognition failed: \(error)")
   }
+  return request.results ?? []
+}
+
+func recognizeText(_ a: Args) -> [String: Any] {
+  let url = URL(fileURLWithPath: a.need("png"))
+  guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+        let raw = CGImageSourceCreateImageAtIndex(src, 0, nil) else { fail("IMAGE", "could not read the image") }
+  let img = upscaled(raw, max(1, min(4, a.int("scale") ?? 1)))
   let w = Double(img.width), h = Double(img.height)
   var lines: [[String: Any]] = []
-  for obs in request.results ?? [] {
+  for obs in textLines(in: img, a) {
     guard let top = obs.topCandidates(1).first else { continue }
     let b = obs.boundingBox  // normalised, origin at the bottom left
     lines.append([
@@ -740,6 +756,21 @@ func recognizeText(_ a: Args) -> [String: Any] {
     ])
   }
   return ["width": img.width, "height": img.height, "lines": lines]
+}
+
+// Reads a line drawn here, so that macOS compiles its recognition models for this build of the
+// helper now: otherwise the first read of LINE's window waits for that, a minute or more.
+func readyRecognition(_ a: Args) -> [String: Any] {
+  let w = 480, h = 80
+  guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { fail("IMAGE", "could not draw the test line") }
+  ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+  ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+  ctx.textPosition = CGPoint(x: 20, y: 26)
+  CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "測試文字 Test 9:41", attributes: [.font: NSFont.systemFont(ofSize: 34)])), ctx)
+  guard let img = ctx.makeImage() else { fail("IMAGE", "could not draw the test line") }
+  return ["read": textLines(in: img, a).compactMap { $0.topCandidates(1).first?.string }]
 }
 
 // MARK: - Menus (LINE's menu bar, and pop-up menus that macOS draws for it)
@@ -1619,6 +1650,9 @@ case "blobs":
 
 case "ocr":
   emit(recognizeText(a))
+
+case "ocr-ready":
+  emit(readyRecognition(a))
 
 case "drag-files":
   // Drags files onto LINE from a panel of this process's own (see "Dragging files onto LINE").

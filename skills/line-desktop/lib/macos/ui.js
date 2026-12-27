@@ -674,6 +674,12 @@ export class MacUI {
     return out;
   }
 
+  // Have macOS prepare its text recognition for this build of the helper. It reads a line of its
+  // own, not the screen: half a second, or minutes the first time (OCR_READY_TIMEOUT_MS).
+  readyOcr() {
+    this.h('ocr-ready', { languages: map.OCR_LANGUAGES }, { timeout: map.OCR_READY_TIMEOUT_MS });
+  }
+
   // Read the text in a screen rectangle (needs Screen Recording). The picture is deleted at once.
   // `scale` enlarges it before reading: small text on a 1x display reads better.
   ocrRect(rect, { scale = 1 } = {}) {

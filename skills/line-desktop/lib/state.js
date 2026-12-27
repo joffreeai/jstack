@@ -11,21 +11,33 @@ export function stateDir() {
   return process.env.LINE_DESKTOP_STATE_DIR || path.join(os.tmpdir(), 'line-desktop');
 }
 
-export function acquireUiLock({ dir = stateDir(), command, staleMs = 10 * 60 * 1000, isAlive = pidAlive } = {}) {
+export const UI_LOCK_STALE_MS = 10 * 60 * 1000;
+
+export function acquireUiLock({ dir = stateDir(), command, staleMs = UI_LOCK_STALE_MS, isAlive = pidAlive } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, 'ui.lock');
+  const mine = () => {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8')).pid === process.pid;
+    } catch {
+      return false; // already gone
+    }
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = fs.openSync(file, 'wx', 0o600);
       fs.writeSync(fd, JSON.stringify({ pid: process.pid, command, at: Date.now() }));
       fs.closeSync(fd);
       return {
+        // A step that may take long (an upload) says that it is still at it: a lock older than
+        // `staleMs` counts as left behind. Swapped in whole, so nobody reads half of it.
+        refresh() {
+          if (!mine()) return;
+          fs.writeFileSync(`${file}.${process.pid}`, JSON.stringify({ pid: process.pid, command, at: Date.now() }), { mode: 0o600 });
+          fs.renameSync(`${file}.${process.pid}`, file);
+        },
         release() {
-          try {
-            if (JSON.parse(fs.readFileSync(file, 'utf8')).pid === process.pid) fs.rmSync(file, { force: true });
-          } catch {
-            // already gone
-          }
+          if (mine()) fs.rmSync(file, { force: true });
         },
       };
     } catch (e) {

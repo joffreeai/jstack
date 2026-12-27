@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { editDistance, fileBubbles, looseName, minutesAround, readsAsName } from '../lib/file-bubble.js';
+import { editDistance, fileBubbles, looseName, minutesAround, readsAsName, sentBubbles, uploadPercent } from '../lib/file-bubble.js';
 
 // The file bubble check, on OCR lines in screen points. The message area is 600 x 560 at
 // (300, 60); my bubbles sit on the right. Names and texts are invented.
@@ -139,4 +139,64 @@ test('minutesAround: the minute of a send and the ones before and after it, in l
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   };
   assert.deepEqual(minutesAround(at), [fmt(at - 60), fmt(at), fmt(at + 60)]);
+  // A send that took a while: every minute from its start to now, too.
+  assert.deepEqual(minutesAround(at, at + 100), [fmt(at - 60), fmt(at), fmt(at + 60), fmt(at + 120), fmt(at + 160)]);
+  assert.deepEqual(minutesAround(at, at + 10), [fmt(at - 60), fmt(at), fmt(at + 60)]);
+});
+
+// A film as LINE 26.7 draws it, with the places of live run 14: its length in the middle of the
+// picture, my time label 138 points below and to the left, the actions under the newest one.
+const film = (length, y, time = '9:19 PM') => [l(length, 770, y, 36, 14), l(time, 650, y + 138, 42, 12)];
+const uploading = (percent, y) => [l(percent, 826, y, 56, 15)];
+const ACTIONS = (y) => l('Save | Save as... | Share', 740, y, 138, 14);
+const MINUTES = ['21:18', '21:19', '21:20'];
+const clip = { name: 'clip.mp4', seconds: 138.3 };
+
+test('sentBubbles: a film counts by its length and the time beside it, never by its name', () => {
+  const before = [...theirs('Hello', 100), ...film('00:58', 120, '9:16 PM')];
+  const after = [...film('00:58', 94, '9:16 PM'), ...film('02:18', 440), ACTIONS(600)];
+  assert.deepEqual(sentBubbles(before, after, FRAME, [clip], { sentAt: MINUTES }), { seen: ['clip.mp4'], missing: [], films: ['clip.mp4'] });
+  // Marks OCR reads beside a label, a read mark, and the second LINE may round to.
+  for (const [length, time] of [['► 02:18', '9:19 PM|'], ['02:18', 'Read 9:19 PM'], ['02:19', '下午 9:19']]) {
+    assert.deepEqual(sentBubbles(before, [...film(length, 440, time)], FRAME, [clip], { sentAt: MINUTES }).films, ['clip.mp4'], `${length} ${time}`);
+  }
+  // LINE draws a file it cannot play as a file, name and all: that counts too, but not as a film.
+  assert.deepEqual(sentBubbles(before, mine('clip.mp4', 540), FRAME, [clip], { sentAt: MINUTES }), { seen: ['clip.mp4'], missing: [], films: [] });
+});
+
+test('sentBubbles: another length, another time, their side, no time yet or a film from before: not the new film', () => {
+  const missing = (before, after, files = [clip]) => sentBubbles(before, after, FRAME, files, { sentAt: MINUTES }).missing;
+  assert.deepEqual(missing([], film('02:20', 440)), ['clip.mp4']);
+  assert.deepEqual(missing([], film('02:18', 440, '9:02 PM')), ['clip.mp4']);
+  assert.deepEqual(missing([], [l('02:18', 420, 440, 36, 14), l('9:19 PM', 560, 578, 42, 12)]), ['clip.mp4']);
+  assert.deepEqual(missing([], [l('02:18', 770, 440, 36, 14)]), ['clip.mp4']);
+  assert.deepEqual(missing(film('02:18', 440), film('02:18', 440)), ['clip.mp4']);
+  // Sent before in the same minutes and sent again: two now.
+  assert.deepEqual(missing(film('02:18', 440), [...film('02:18', 100), ...film('02:18', 440)]), []);
+  // A file without a length never counts as a film.
+  assert.deepEqual(missing([], film('02:18', 440), [{ name: 'quote.pdf', seconds: null }]), ['quote.pdf']);
+});
+
+test('sentBubbles: several files, each with its own bubble; two films of one length need two', () => {
+  const quote = { name: 'quote.pdf', seconds: null };
+  const twin = { name: 'twin.mp4', seconds: 138 };
+  assert.deepEqual(sentBubbles([], [...mine('quote.pdf', 100), ...film('02:18', 440)], FRAME, [clip, quote], { sentAt: MINUTES }), {
+    seen: ['clip.mp4', 'quote.pdf'],
+    missing: [],
+    films: ['clip.mp4'],
+  });
+  assert.deepEqual(sentBubbles([], film('02:18', 440), FRAME, [clip, twin], { sentAt: MINUTES }).missing, ['clip.mp4', 'twin.mp4']);
+  assert.deepEqual(sentBubbles([], [...film('02:18', 100), ...film('02:18', 440)], FRAME, [clip, twin], { sentAt: MINUTES }).missing, []);
+});
+
+test('uploadPercent: how far LINE says an upload is, as OCR read it in live run 14; null when none is new', () => {
+  for (const [text, n] of [['7%', 7], ['36%', 36], ['48% x', 48], ['72%x', 72], ['• 61% x', 61], ['■ 91% x', 91], ['>97% x', 97], ['100% ×', 100]]) {
+    assert.equal(uploadPercent([], uploading(text, 600), FRAME), n, text);
+  }
+  assert.equal(uploadPercent([], film('02:18', 440), FRAME), null);
+  assert.equal(uploadPercent([], [l('100% cotton.pdf', 650, 600)], FRAME), null);
+  assert.equal(uploadPercent([], [l('36%', 330, 600, 30)], FRAME), null);
+  // My own "100%" in the chat is no upload; one that comes under it is.
+  assert.equal(uploadPercent(uploading('100%', 300), uploading('100%', 200), FRAME), null);
+  assert.equal(uploadPercent(uploading('100%', 300), [...uploading('100%', 200), ...uploading('36%', 600)], FRAME), 36);
 });

@@ -25,6 +25,10 @@ export const PATHS = {
 // the top of the message list (or this many points above the list).
 export const HEADER_BAND = 56;
 export const OCR_LANGUAGES = ['zh-Hant', 'en-US'];
+// The first recognition of a new helper build waits while macOS compiles its models: 45 s to 126 s
+// on a busy Mac (27 Dec 2026). It keeps them per helper build and per macOS build. A run killed
+// meanwhile keeps nothing, so a short limit fails every time. Less than the UI lock's (state.js).
+export const OCR_READY_TIMEOUT_MS = 8 * 60_000;
 
 // The file (paperclip) icon is not in the AX tree either. It sits in the toolbar under the
 // input box, this many points from the chat pane's left and bottom edges (from the earlier

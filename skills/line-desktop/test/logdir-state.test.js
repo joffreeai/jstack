@@ -65,6 +65,26 @@ test('UI lock older than the stale limit is replaced even if the pid is alive', 
   acquireUiLock({ dir, command: 'read', isAlive: () => true }).release();
 });
 
+test('UI lock: a long step refreshes it, so nobody takes it as left behind; only the holder can', () => {
+  const dir = tempDir('state');
+  const file = path.join(dir, 'ui.lock');
+  const lock = acquireUiLock({ dir, command: 'send-files' });
+  const held = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...held, at: Date.now() - 3_600_000 }));
+  lock.refresh();
+  assert.throws(() => acquireUiLock({ dir, command: 'read' }), { code: 'BUSY' });
+  assert.deepEqual(fs.readdirSync(dir), ['ui.lock']);
+  // Someone else's by now: neither refreshed nor released.
+  const other = JSON.stringify({ pid: 999_999, command: 'read', at: 1 });
+  fs.writeFileSync(file, other);
+  lock.refresh();
+  lock.release();
+  assert.equal(fs.readFileSync(file, 'utf8'), other);
+  fs.rmSync(file);
+  lock.refresh();
+  assert.equal(fs.existsSync(file), false);
+});
+
 test('lease round-trip', () => {
   const dir = tempDir('state');
   assert.equal(readLease(dir), null);

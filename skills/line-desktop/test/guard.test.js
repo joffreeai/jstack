@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { guardCommand } from '../lib/commands/guard.js';
 import { decideGuard, idleSatisfied, onlyAsleep, worthWaiting } from '../lib/guard.js';
 import { Session } from '../lib/session.js';
-import { readLease } from '../lib/state.js';
+import { acquireUiLock, readLease } from '../lib/state.js';
 import { FakeUI, awakeProbe, makeCtx } from './helpers/fake-ui.js';
 
 const codes = (d) => d.problems.map((p) => p.code);
@@ -119,6 +119,34 @@ test('a command refuses to start on stuck accessibility, and does not stop on it
   probe = awakeProbe({ line: STUCK, idleSeconds: 1 });
   assert.throws(() => session.checkpoint(), { code: 'ACTIVE' });
   session.end();
+});
+
+// The first recognition of a new helper build can take macOS minutes (126 s on 27 Dec 2026).
+test('the text recognition is readied before LINE comes to the front, with the display held on', () => {
+  const ui = new FakeUI();
+  const session = new Session(makeCtx(ui), { command: 'read' }).begin();
+  assert.deepEqual(ui.calls.map((c) => (Array.isArray(c) ? c[0] : c)).slice(0, 3), ['holdDisplay', 'readyOcr', 'activateLine']);
+  session.end();
+});
+
+test('The user coming back while it is readied stops the command before it touches LINE', () => {
+  let probe = awakeProbe();
+  const ui = new FakeUI({ probeFn: () => probe });
+  const ready = ui.readyOcr.bind(ui);
+  ui.readyOcr = () => {
+    ready();
+    probe = awakeProbe({ idleSeconds: 2 });
+  };
+  const ctx = makeCtx(ui);
+  assert.throws(() => new Session(ctx, { command: 'read' }).begin(), { code: 'ACTIVE' });
+  assert.equal(ui.called('activateLine'), 0);
+  acquireUiLock({ dir: ctx.stateDir, command: 'read' }).release(); // and the lock is free again
+});
+
+test('a command the guard refuses does not make macOS prepare anything', () => {
+  const ui = new FakeUI({ probe: { idleSeconds: 3 } });
+  assert.throws(() => new Session(makeCtx(ui), { command: 'read' }).begin(), { code: 'ACTIVE' });
+  assert.equal(ui.called('readyOcr'), 0);
 });
 
 test('LINE running with its window closed passes (commands reopen it); not running is NOLINE', () => {

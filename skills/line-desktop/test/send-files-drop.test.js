@@ -5,8 +5,10 @@ import { Writable } from 'node:stream';
 import { test } from 'node:test';
 import { USAGE, main, parseCommand } from '../lib/cli.js';
 import { sendFilesCommand } from '../lib/commands/send-files.js';
+import { LineError } from '../lib/errors.js';
 import { readHalt, readRecords } from '../lib/sendlog.js';
 import { FAKE_LOAD, FakeUI, awakeProbe, makeCtx, tempDir } from './helpers/fake-ui.js';
+import { writeFilm } from './helpers/film.js';
 
 // send-files by drag and drop (the default): the original files are dragged onto the chat from a
 // panel of the helper's, LINE shows its "Send files" dialog (as the user saw by hand on 15 Nov
@@ -441,6 +443,123 @@ test('send-files: replies that come in during a quiet drop are not taken for a d
   assert.equal(ui.called('key:escape'), 0);
   assert.equal(ui.title, 'Keep Memo');
   assert.deepEqual(ui.sent, []);
+});
+
+// LINE taking a film of 138.3 s: once it is sent, each read of the chat shows the next of `reads`:
+// a percentage under the picture, a stop thrown instead of a read, null for the picture alone, and
+// 'done' (from then on) for its length with the time beside it.
+function filmSend(reads, uiOpts = {}) {
+  const { ui, ctx } = setup(uiOpts);
+  const read = ui.messageArea.bind(ui);
+  const left = [...reads];
+  ui.addBubbles = () => {
+    ui.filmSent = ctx.now();
+  };
+  ui.messageArea = () => {
+    const area = read();
+    if (!ui.filmSent) return area;
+    const next = left.length > 1 ? left.shift() : left[0];
+    if (next instanceof Error) throw next;
+    const at = (text, x, y, w, h) => ({ text, confidence: 0.5, box: { x, y, w, h } });
+    if (next === 'done') {
+      ui.filmDone ??= ctx.now();
+      const t = new Date(ui.filmDone * 1000);
+      const time = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+      area.lines.push(at('02:18', 770, 400, 36, 14), at(time, 650, 538, 42, 12), at('Save | Save as... | Share', 740, 560, 138, 14));
+    } else if (next !== null) area.lines.push(at(`${next}% x`, 826, 560, 56, 15));
+    return area;
+  };
+  const file = writeFilm(path.join(real(tempDir('films')), 'clip.mp4'), 138.3);
+  return { ui, ctx, file, logDir: tempDir('log') };
+}
+const inputIsBack = () => new LineError('ACTIVE', 'stopped before the next click or key: the user used the Mac 0s ago');
+
+test('send-files: a film is sent once LINE has uploaded it and shows its length, not its name', () => {
+  const { ui, ctx, file, logDir } = filmSend([null, 7, 36, ...Array(60).fill(50), 99, 'done']);
+  const out = send(ctx, { file: [file], key: 'd1', logDir });
+  assert.equal(out.status, 'sent');
+  assert.deepEqual(out.confirmed.bubble, ['clip.mp4']);
+  assert.deepEqual(out.confirmed.films, ['clip.mp4']);
+  // The wait went on far past the 20 s a file gets, as the percentage kept showing.
+  assert.ok(out.confirmed.ms > 90_000);
+  assert.equal(ui.dropSends, 1);
+  assert.deepEqual(statuses(logDir, 'd1'), ['started', 'committing', 'sent']);
+  assert.equal(readHalt(logDir), null);
+  // The same key again: nothing is sent twice.
+  assert.equal(send(ctx, { file: [file], key: 'd1', logDir }).status, 'duplicate');
+  assert.equal(ui.dropSends, 1);
+});
+
+test('send-files: an upload that stops showing is SEND_UNCONFIRMED 20 s later; one stuck at a percentage, 5 minutes later', () => {
+  for (const [reads, seconds] of [[[7, 36, null], 20], [[7, 36], 300]]) {
+    const { ui, ctx, file, logDir } = filmSend(reads);
+    assert.throws(() => send(ctx, { file: [file], key: 'd1', logDir }), (e) => {
+      assert.equal(e.code, 'SEND_UNCONFIRMED');
+      assert.deepEqual(e.details.missing, ['clip.mp4']);
+      assert.equal(e.details.uploaded, '36%');
+      return true;
+    });
+    const waited = ctx.now() - ui.filmSent;
+    assert.ok(waited >= seconds && waited < seconds + 15, `${waited} s`);
+    assert.deepEqual(statuses(logDir, 'd1'), ['started', 'committing', 'uncertain']);
+    assert.equal(readHalt(logDir).code, 'SEND_UNCONFIRMED');
+  }
+});
+
+test('send-files: an upload that moves slowly is waited for, and the wait keeps the LINE lock', () => {
+  // 15 s for each percent: 22 minutes.
+  const { ui, ctx, file, logDir } = filmSend([...Array.from({ length: 90 }, (_, i) => Array(10).fill(i + 1)).flat(), 'done']);
+  const lock = path.join(ctx.stateDir, 'ui.lock');
+  const read = ui.messageArea;
+  const ages = [];
+  ui.messageArea = () => {
+    if (ui.filmSent) {
+      const held = JSON.parse(fs.readFileSync(lock, 'utf8'));
+      ages.push(held.at);
+      fs.writeFileSync(lock, JSON.stringify({ ...held, at: 0 })); // as if long ago
+    }
+    return read();
+  };
+  const out = send(ctx, { file: [file], key: 'd1', logDir });
+  assert.equal(out.status, 'sent');
+  assert.ok(out.confirmed.ms > 20 * 60_000);
+  assert.ok(ages.length > 800 && ages.every((at) => at > 0));
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test('send-files: the user coming back during an upload pauses the wait; it ends when LINE can be read again', () => {
+  const { ui, ctx, file, logDir } = filmSend([7, 36, ...Array(80).fill(inputIsBack()), 'done']);
+  const out = send(ctx, { file: [file], key: 'd1', logDir });
+  assert.equal(out.status, 'sent');
+  assert.deepEqual(out.confirmed.films, ['clip.mp4']);
+  assert.equal(ui.dropSends, 1);
+  assert.equal(readHalt(logDir), null);
+});
+
+test('send-files: the user staying for half an hour ends the wait with ACTIVE after the send: uncertain, halted', () => {
+  const { ui, ctx, file, logDir } = filmSend([36, inputIsBack()]);
+  assert.throws(() => send(ctx, { file: [file], key: 'd1', logDir }), (e) => {
+    assert.equal(e.code, 'ACTIVE');
+    assert.equal(e.details.afterSend, true);
+    assert.equal(e.details.uploaded, '36%');
+    assert.deepEqual(e.details.missing, ['clip.mp4']);
+    return true;
+  });
+  assert.equal(Math.round((ctx.now() - ui.filmSent) / 60), 30);
+  assert.equal(ui.dropSends, 1);
+  assert.deepEqual(statuses(logDir, 'd1'), ['started', 'committing', 'uncertain']);
+  assert.equal(readHalt(logDir).key, 'd1');
+});
+
+test('send-files: an upload that starts on the drop, with no dialog, is SEND_UNCONFIRMED: never retried', () => {
+  const { ui, ctx, file, logDir } = filmSend([7], { dropOutcome: 'sent' });
+  assert.throws(() => send(ctx, { file: [file], key: 'd1', logDir }), (e) => {
+    assert.equal(e.code, 'SEND_UNCONFIRMED');
+    assert.equal(e.details.uploaded, '7%');
+    return true;
+  });
+  assert.equal(ui.dropSends, 0);
+  assert.deepEqual(statuses(logDir, 'd1'), ['started', 'committing', 'uncertain']);
 });
 
 test('the CLI: --via drop|picker on send-files; any other way is a usage error before LINE is touched', async () => {

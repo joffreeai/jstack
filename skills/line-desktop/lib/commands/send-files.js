@@ -5,8 +5,9 @@ import { classifyWindows, dialogError, openChat, pressWindowButton } from '../ch
 import { NOTHING_DROPPED, dropPoints } from '../drop.js';
 import { LineError } from '../errors.js';
 import { requireVerified } from '../experimental.js';
-import { fileBubbles, minutesAround } from '../file-bubble.js';
+import { minutesAround, sentBubbles, uploadPercent } from '../file-bubble.js';
 import { centre } from '../geometry.js';
+import { WAITABLE } from '../guard.js';
 import { prepareLogDir, stampedName } from '../logdir.js';
 import { HANDS_OFF, cancelPanel, cancellingPanel, readWhere, sameSet, selectRows, settledPanelState } from '../panel.js';
 import { Staging, openStagingFolder, stageInPicker } from '../panel-folder.js';
@@ -15,12 +16,14 @@ import { closePoint, describeDialog, readDropScreen, sendDialogShown } from '../
 import { parseTarget, targetLabel } from '../targets.js';
 import { waitUntil } from '../time.js';
 import { DIALOG_CLICK_ROLES, DROP, FRIEND_POPUP_TITLES, TEXT } from '../ui-map.js';
+import { videoSeconds } from '../video-length.js';
 import { definitelyNotPosted, prepareSend, requireExpectTitle, runAttempt, withSession } from './common.js';
 
 // The files to send, checked before LINE is touched: each one a non-empty file this process can
-// read, with its real path, size and SHA-256 (the send key covers the content). They may sit in
-// any folder. A name the picker would hide (a leading dot) is refused, and so are two files with
-// one name (neither the picker nor the chat's file bubbles could tell them apart).
+// read, with its real path, size, SHA-256 (the send key covers the content) and, for a film, its
+// length in seconds (LINE shows that instead of the name). They may sit in any folder. A name the
+// picker would hide (a leading dot) is refused, and so are two files with one name (neither the
+// picker nor the chat's file bubbles could tell them apart).
 export function loadFiles(paths) {
   if (!paths?.length) throw new LineError('USAGE', 'send-files needs at least one --file');
   const files = paths.map((p) => {
@@ -34,7 +37,7 @@ export function loadFiles(paths) {
     if (!st.isFile() || st.size === 0) throw new LineError('FILE_MISSING', `not a non-empty file: ${abs}`);
     const real = fs.realpathSync(abs);
     const sha256 = createHash('sha256').update(fs.readFileSync(real)).digest('hex');
-    return { path: real, name: path.basename(real), size: st.size, sha256 };
+    return { path: real, name: path.basename(real), size: st.size, sha256, seconds: videoSeconds(real) };
   });
   if (new Set(files.map((f) => f.name)).size !== files.length) throw new LineError('USAGE', 'two files have the same name');
   const hidden = files.find((f) => f.name.startsWith('.'));
@@ -97,35 +100,58 @@ function keepChatPicture(ctx, logDir) {
   }
 }
 
-// After Open: LINE shows a file bubble per file, with the file's name, at the bottom of the chat
-// (read by OCR, against the chat as it was before the picker opened). Whatever LINE asks or says
-// about the files is handled first. Returns { bubble: names, ms }; no bubble for every file in
-// `timeoutMs` is SEND_UNCONFIRMED, with a picture of the chat in the log dir.
-export function confirmFileBubbles(ctx, session, { before, names, logDir = null, timeoutMs = 20_000 }) {
+// Stops that only pause the wait for the bubbles: the user back at the Mac, say. The wait clicks and
+// types nothing, and LINE goes on uploading behind another app.
+const PAUSES = new Set([...WAITABLE, 'NOT_FRONT']);
+// How long that wait may last: with no bubble and no upload to see, with an upload that stays at
+// one percentage (LINE took up a broken connection again after 50 s, live run 14), and in all.
+const WAIT = { quietMs: 20_000, stuckMs: 300_000, maxMs: 1_800_000 };
+
+// After Open or Send: LINE shows a bubble per file at the bottom of the chat (read by OCR, against
+// the chat as it was before): the file's name, or a film with its length. A film's bubble counts
+// once it is uploaded, so whatever is sent next comes after it; the wait goes on while the upload
+// does (WAIT). Whatever LINE asks or says about the files is handled first. Returns { bubble:
+// names, films: the names LINE shows as films, ms }. No bubble for every file by then is
+// SEND_UNCONFIRMED, with a picture of the chat in the log dir, or the stop that kept the chat from
+// being read.
+export function confirmFileBubbles(ctx, session, { before, files, logDir = null }) {
   const { ui } = ctx;
   const start = ctx.now();
-  const sentAt = minutesAround(start);
-  let last = { seen: [], missing: names };
+  let last = { seen: [], missing: files.map((f) => f.name) };
   let other = null;
-  const done = waitUntil(
-    () => {
+  let percent = null; // how far the upload was when last read
+  let shows = null; // what the last look found: a percentage, 'nothing' or 'paused', and since when
+  let since = start;
+  let paused = null;
+  for (;;) {
+    session.lock.refresh();
+    let found;
+    try {
       other = checkFileDialog(ctx, session) ?? other;
       const area = ui.messageArea();
-      last = fileBubbles(before.lines, area.lines, area.frame, names, { sentAt });
-      return last.missing.length ? null : last;
-    },
-    { timeoutMs, intervalMs: 1500, sleep: ctx.sleep, now: ctx.now },
-  );
-  if (!done) {
-    const picture = keepChatPicture(ctx, logDir);
-    throw new LineError('SEND_UNCONFIRMED', 'LINE took the files, but the chat shows no new file bubble with their names', {
-      seen: last.seen,
-      missing: last.missing,
-      ...(other ? { otherWindow: other } : {}),
-      ...(picture ? { picture } : {}),
-    });
+      paused = null;
+      last = sentBubbles(before.lines, area.lines, area.frame, files, { sentAt: minutesAround(start, ctx.now()) });
+      if (!last.missing.length) return { bubble: last.seen, films: last.films, ms: Math.round((ctx.now() - start) * 1000) };
+      found = uploadPercent(before.lines, area.lines, area.frame) ?? 'nothing';
+      if (found !== 'nothing') percent = found;
+    } catch (e) {
+      if (!(e instanceof LineError) || !PAUSES.has(e.code)) throw e;
+      paused = e;
+      found = 'paused';
+    }
+    const now = ctx.now();
+    if (found !== shows) [shows, since] = [found, now];
+    const limit = { nothing: WAIT.quietMs, paused: WAIT.maxMs }[found] ?? WAIT.stuckMs;
+    if ((now - since) * 1000 >= limit || (now - start) * 1000 >= WAIT.maxMs) break;
+    ctx.sleep(1500);
   }
-  return { bubble: done.seen, ms: Math.round((ctx.now() - start) * 1000) };
+  const details = { seen: last.seen, missing: last.missing, ...(percent === null ? {} : { uploaded: `${percent}%` }), ...(other ? { otherWindow: other } : {}) };
+  if (paused) {
+    paused.details = { ...(paused.details ?? {}), ...details, afterSend: true };
+    throw paused;
+  }
+  const picture = keepChatPicture(ctx, logDir);
+  throw new LineError('SEND_UNCONFIRMED', 'LINE took the files, but the chat shows no new bubble for each of them', { ...details, ...(picture ? { picture } : {}) });
 }
 
 // Delete the staging folder: { folder, removed } (and `left` when something could not go);
@@ -221,7 +247,7 @@ function sendByPicker(ctx, session, attempt, { target, opts, files, names, job, 
         const panel = cancelPanel(ctx);
         throw new LineError('PICKER_STILL_OPEN', 'the file picker stayed open after Open', { panel });
       }
-      const confirmed = confirmFileBubbles(ctx, session, { before, names, logDir: job.logDir });
+      const confirmed = confirmFileBubbles(ctx, session, { before, files, logDir: job.logDir });
       attempt.sent({ chat: chat.title, files: names, bubble: confirmed.bubble });
       out = { ok: true, status: 'sent', key: job.key, chat, files: names, via: 'picker', picker, confirmed };
     }
@@ -359,18 +385,20 @@ function explainSeen(seen, names) {
 }
 
 // The drop opened nothing that looks like a dialog. Before that means "nothing was sent", the
-// chat must show no new file bubble with the names (LINE might have sent on the drop by itself),
-// and a window LINE opened of its own is handled as after the picker's Open.
-function nothingShown(ctx, session, attempt, { before, names, drop, logDir }) {
+// chat must show no new bubble for the files and no upload (LINE might have sent on the drop by
+// itself), and a window LINE opened of its own is handled as after the picker's Open.
+function nothingShown(ctx, session, attempt, { before, files, drop, logDir }) {
   const area = ctx.ui.messageArea();
-  const bubbles = fileBubbles(before.lines, area.lines, area.frame, names, { sentAt: minutesAround(ctx.now()) });
-  if (bubbles.seen.length) {
+  const bubbles = sentBubbles(before.lines, area.lines, area.frame, files, { sentAt: minutesAround(ctx.now()) });
+  const percent = uploadPercent(before.lines, area.lines, area.frame);
+  if (bubbles.seen.length || percent !== null) {
     // Never retried automatically: committed now, so the attempt ends uncertain and halts.
     attempt?.commit('drop');
     const picture = keepChatPicture(ctx, logDir);
-    throw new LineError('SEND_UNCONFIRMED', 'LINE showed no Send files dialog, but the chat shows new file bubbles with these names: it may have sent them on the drop', {
+    throw new LineError('SEND_UNCONFIRMED', 'LINE showed no Send files dialog, but the chat shows new bubbles for these files: it may have sent them on the drop', {
       seen: bubbles.seen,
       missing: bubbles.missing,
+      ...(percent === null ? {} : { uploaded: `${percent}%` }),
       drop,
       ...(picture ? { picture } : {}),
     });
@@ -417,7 +445,7 @@ function sendByDrop(ctx, session, attempt, { target, opts, files, names, job, lo
     const seen = waitForDrop(ctx, where);
     if (!seen.kind) {
       onScreen = false;
-      nothingShown(ctx, session, attempt, { before, names, drop, logDir });
+      nothingShown(ctx, session, attempt, { before, files, drop, logDir });
     }
     if (seen.kind !== 'send-files' || !seen.ok) throw closeAndExplain(ctx, session, seen, where, explainSeen(seen, names));
     const dialog = describeDialog(seen);
@@ -480,11 +508,12 @@ function sendByDrop(ctx, session, attempt, { target, opts, files, names, job, lo
       throw new LineError('SEND_UNCONFIRMED', 'Send was clicked, but LINE\'s Send files dialog stayed open; it was closed', { drop, dialog, closed: closed.via, afterSend: true });
     }
     onScreen = false;
-    const confirmed = confirmFileBubbles(ctx, session, { before, names, logDir });
+    const confirmed = confirmFileBubbles(ctx, session, { before, files, logDir });
     attempt.sent({ chat: chat.title, files: names, bubble: confirmed.bubble });
     // LINE reads the files while it uploads them: a caller that removes them at once should not
-    // cut that short (as the picker's staging folder waits before it goes).
-    ctx.sleep(uploadGraceMs(files));
+    // cut that short (as the picker's staging folder waits before it goes). A film is uploaded by
+    // the time its bubble counts.
+    ctx.sleep(uploadGraceMs(files.filter((f) => !confirmed.films.includes(f.name))));
     return { ok: true, status: 'sent', key: job.key, chat, files: names, via: 'drop', drop, dialog, confirmed };
   } catch (e) {
     if (e instanceof LineError && HANDS_OFF.has(e.code) && onScreen) e.details = { ...(e.details ?? {}), dialog: 'left-open', drop };

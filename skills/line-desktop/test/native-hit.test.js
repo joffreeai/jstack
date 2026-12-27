@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { helperPath } from '../lib/macos/helper.js';
+import { OCR_READY_TIMEOUT_MS } from '../lib/ui-map.js';
 
 // drag-files posts nothing until the window server says a press at the start point would go to
 // its panel and one at the drop point to LINE (windowHit in native/line-ax.swift). The front of
@@ -11,10 +12,11 @@ import { helperPath } from '../lib/macos/helper.js';
 // event. So it runs only on macOS with LINE_DESKTOP_NATIVE_TESTS=1, never in CI or a plain
 // `npm test`.
 const enabled = process.platform === 'darwin' && process.env.LINE_DESKTOP_NATIVE_TESTS === '1';
+const skip = enabled ? false : 'macOS only, with LINE_DESKTOP_NATIVE_TESTS=1';
 
 test(
   'a press goes past a layer that lets clicks through, asked from any thread (helper hit-selftest)',
-  { skip: enabled ? false : 'macOS only, with LINE_DESKTOP_NATIVE_TESTS=1', timeout: 400_000 },
+  { skip, timeout: 400_000 },
   () => {
     const bin = helperPath();
     const r = spawnSync(bin, ['hit-selftest'], { encoding: 'utf8', timeout: 30_000 });
@@ -37,3 +39,10 @@ test(
     assert.equal(r.status, 0, detail);
   },
 );
+
+test('the helper reads the line it draws itself, in both languages (ocr-ready)', { skip, timeout: 900_000 }, () => {
+  const r = spawnSync(helperPath(), ['ocr-ready'], { encoding: 'utf8', timeout: OCR_READY_TIMEOUT_MS });
+  const { ok, read } = JSON.parse(r.stdout);
+  assert.equal(ok, true);
+  assert.match(read.join(' ').replace(/\s/g, ''), /測試文字Test9:41/);
+});

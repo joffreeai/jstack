@@ -253,6 +253,10 @@ export class FakeUI {
     this.log('holdDisplay');
   }
 
+  readyOcr() {
+    this.log('readyOcr');
+  }
+
   keepAwake(s) {
     this.log('keepAwake', s);
   }

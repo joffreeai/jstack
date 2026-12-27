@@ -56,7 +56,7 @@ export const CODES = {
   SEND_UNCONFIRMED: {
     stop: true,
     action:
-      'The send step ran (Enter, Open in the file picker, or Send in LINE\'s Send files dialog), or LINE may have sent on its own, but the chat did not show the result: the input did not clear, no file bubble with the file name appeared, or the dialog stayed open after Send. Read the chat to see whether it went out, then run resolve.',
+      'The send step ran (Enter, Open in the file picker, or Send in LINE\'s Send files dialog), or LINE may have sent on its own, but the chat did not show the result: the input did not clear, no new bubble for the file appeared, or the dialog stayed open after Send. Read the chat to see whether it went out, then run resolve.',
   },
   UI_NOT_FOUND: { action: 'A LINE control was not found. LINE may have changed; run ax-dump and update lib/ui-map.js.' },
   IDEMPOTENCY_CONFLICT: { action: 'This key was already used with other arguments. Use a new key for a new message.' },
