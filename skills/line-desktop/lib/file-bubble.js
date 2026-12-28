@@ -3,8 +3,8 @@ import { TEXT } from './ui-map.js';
 
 // Did LINE show a bubble for each file sent? Read from OCR lines of the message area (boxes in
 // screen points, lib/ocr.js), on my side of the chat (the right): a file bubble shows the file's
-// name, with its size or expiry below it; a film shows its length instead. Pure functions; the
-// command takes the pictures.
+// name, with its size or expiry below it; a film shows its length instead, and a picture nothing
+// but the time beside it. Pure functions; the command takes the screenshots.
 
 // A file name as OCR may read it: width, case, spaces and punctuation aside, and look-alike
 // characters folded together (l, I, 1, | and !; o and 0).
@@ -192,20 +192,49 @@ function filmHits(lines, frame, seconds, minutes) {
   return onMySide(lines, frame).filter((l) => sameLength(shownSeconds(l.text), seconds) && minutes.includes(bubbleTime(l, times, FILM_REACH))).length;
 }
 
+// A picture stands in the chat as itself, and the pictures of one send as one album: no name, no
+// length, only my time label beside the bottom (LINE 26.7, live run 15, 28 Dec 2026). What tells
+// such a bubble from a message is LINE's row of actions right under it (TEXT.fileActions), which
+// a file and a film have too, and a message never.
+const PICTURE = /\.(?:jpe?g|png|gif|bmp|webp|hei[cf]|tiff?)$/i;
+// From the bottom of the time label down to that row: 10 to 13 points.
+const ACTIONS_REACH = 30;
+
+// How many of my bubbles with that row show `minute` as their time. The row starts right of my
+// label; under a picture of theirs, it ends left of their label.
+function rowedBubbles(lines, frame, minute) {
+  const read = (lines ?? []).filter((l) => l?.text?.trim() && l.box);
+  const rows = read.filter((l) => TEXT.fileActions.test(l.text.trim()));
+  const hasRow = ({ box: t }) => rows.some(({ box: r }) => r.x >= t.x + t.w - 4 && r.y >= t.y + t.h - 2 && r.y <= t.y + t.h + ACTIONS_REACH);
+  return read.filter((l) => classifyLine(l, frame) === 'time' && timeOf(l.text) === minute && hasRow(l)).length;
+}
+
+// Have this send's pictures arrived? They have when more bubbles with a row of actions are new
+// than the `others`, this send's files that LINE shows by name or length. New ones are counted
+// minute by minute, since an older bubble may scroll out as the new one comes in.
+function picturesArrived(before, after, frame, minutes, others) {
+  const fresh = minutes.map((m) => Math.max(0, rowedBubbles(after, frame, m) - rowedBubbles(before, frame, m)));
+  return fresh.reduce((n, k) => n + k, 0) > others;
+}
+
 // Has every file arrived? `files`: { name, seconds } (a film's length, lib/video-length.js; null
 // for any other file). A file counts by its name (fileBubbles); a film also by its length and a
 // time among `sentAt`, when there are more of those than before: one more for each film of that
-// length. Returns { seen, missing, films } (names; `films`: those LINE shows as a film).
+// length; and pictures, all of them together, by picturesArrived. Returns { seen, missing, films,
+// pictures } (names; `films` and `pictures`: those LINE shows as such, without a name).
 export function sentBubbles(before, after, frame, files, { sentAt }) {
-  const named = fileBubbles(before, after, frame, files.map((f) => f.name), { sentAt }).seen;
+  const names = files.map((f) => f.name);
+  const named = fileBubbles(before, after, frame, names, { sentAt }).seen;
   const arrived = ({ name, seconds }) => {
     if (!seconds || named.includes(name)) return false;
     const alike = files.filter((f) => f.seconds && sameLength(f.seconds, seconds)).length;
     return filmHits(after, frame, seconds, sentAt) - filmHits(before, frame, seconds, sentAt) >= alike;
   };
   const films = files.filter(arrived).map((f) => f.name);
-  const seen = files.map((f) => f.name).filter((n) => named.includes(n) || films.includes(n));
-  return { seen, missing: files.map((f) => f.name).filter((n) => !seen.includes(n)), films };
+  const unnamed = names.filter((n) => PICTURE.test(n) && !named.includes(n));
+  const pictures = unnamed.length && picturesArrived(before, after, frame, sentAt, named.length + films.length) ? unnamed : [];
+  const seen = names.filter((n) => [named, films, pictures].some((found) => found.includes(n)));
+  return { seen, missing: names.filter((n) => !seen.includes(n)), films, pictures };
 }
 
 // How far LINE's upload is, in percent: the lowest "36%" on my side, when there are more of them

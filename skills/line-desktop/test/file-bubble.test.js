@@ -112,8 +112,8 @@ test('fileBubbles: LINE 26.6\'s actions under the newest file are no message tex
 
 test('TEXT.fileActions: the action row and its words, never a message that starts like them', async () => {
   const { TEXT } = await import('../lib/ui-map.js');
-  for (const t of ['Save | Save as... | Share', 'Save', 'Save as...', 'Save as…', 'Share', '儲存 | 另存新檔... | 分享']) assert.equal(TEXT.fileActions.test(t), true, t);
-  for (const t of ['Saved the file', 'Share this with Amy', 'line-desktop-test.txt', 'Size: 58Bytes']) assert.equal(TEXT.fileActions.test(t), false, t);
+  for (const t of ['Save | Save as... | Share', 'Save', 'Save as...', 'Save as…', 'Share', '儲存 | 另存新檔... | 分享', 'Send to Keep Memo', 'Save | Save as... | Share | Send to Keep Memo', 'Save ｜ Save as.. I Share | Send to Keep Memo', 'Save | Save as... 1 Share']) assert.equal(TEXT.fileActions.test(t), true, t);
+  for (const t of ['Saved the file', 'Share this with Amy', 'Share 1 of these', 'Send to Keep it safe', 'line-desktop-test.txt', 'Size: 58Bytes']) assert.equal(TEXT.fileActions.test(t), false, t);
 });
 
 test('fileBubbles: the same name sent again counts by the minute beside the new bubble (live run 11)', () => {
@@ -155,13 +155,13 @@ const clip = { name: 'clip.mp4', seconds: 138.3 };
 test('sentBubbles: a film counts by its length and the time beside it, never by its name', () => {
   const before = [...theirs('Hello', 100), ...film('00:58', 120, '9:16 PM')];
   const after = [...film('00:58', 94, '9:16 PM'), ...film('02:18', 440), ACTIONS(600)];
-  assert.deepEqual(sentBubbles(before, after, FRAME, [clip], { sentAt: MINUTES }), { seen: ['clip.mp4'], missing: [], films: ['clip.mp4'] });
+  assert.deepEqual(sentBubbles(before, after, FRAME, [clip], { sentAt: MINUTES }), { seen: ['clip.mp4'], missing: [], films: ['clip.mp4'], pictures: [] });
   // Marks OCR reads beside a label, a read mark, and the second LINE may round to.
   for (const [length, time] of [['► 02:18', '9:19 PM|'], ['02:18', 'Read 9:19 PM'], ['02:19', '下午 9:19']]) {
     assert.deepEqual(sentBubbles(before, [...film(length, 440, time)], FRAME, [clip], { sentAt: MINUTES }).films, ['clip.mp4'], `${length} ${time}`);
   }
   // LINE draws a file it cannot play as a file, name and all: that counts too, but not as a film.
-  assert.deepEqual(sentBubbles(before, mine('clip.mp4', 540), FRAME, [clip], { sentAt: MINUTES }), { seen: ['clip.mp4'], missing: [], films: [] });
+  assert.deepEqual(sentBubbles(before, mine('clip.mp4', 540), FRAME, [clip], { sentAt: MINUTES }), { seen: ['clip.mp4'], missing: [], films: [], pictures: [] });
 });
 
 test('sentBubbles: another length, another time, their side, no time yet or a film from before: not the new film', () => {
@@ -184,9 +184,62 @@ test('sentBubbles: several files, each with its own bubble; two films of one len
     seen: ['clip.mp4', 'quote.pdf'],
     missing: [],
     films: ['clip.mp4'],
+    pictures: [],
   });
   assert.deepEqual(sentBubbles([], film('02:18', 440), FRAME, [clip, twin], { sentAt: MINUTES }).missing, ['clip.mp4', 'twin.mp4']);
   assert.deepEqual(sentBubbles([], [...film('02:18', 100), ...film('02:18', 440)], FRAME, [clip, twin], { sentAt: MINUTES }).missing, []);
+});
+
+// Pictures as LINE 26.7 draws them, with the places of live run 15: my time label (and a read mark
+// above it) beside the bottom of the picture or the album, the actions 11 points under the label.
+// Nothing else of them is text.
+const ROW = 'Save | Save as... | Share | Send to Keep Memo';
+const album = (y, time = '9:19 PM', row = ROW) => [l('Read', 625, y - 17, 26, 10), l(time, 600, y, 48, 11), l(row, 656, y + 22, 230, 13)];
+const front = { name: 'front.jpg', seconds: null };
+const side = { name: 'side.PNG', seconds: null };
+
+test('sentBubbles: pictures count, all of one send together, by the time beside them and the actions under them', () => {
+  const both = { seen: ['front.jpg', 'side.PNG'], missing: [], films: [], pictures: ['front.jpg', 'side.PNG'] };
+  const hello = theirs('Hello', 100);
+  // An automatic answer in the same minute: its time stands on my side of the chat, right of its text.
+  const answer = [l('Thank you, we will answer as soon as we can', 330, 480, 480), l('9:19 PM', 830, 482, 48, 11)];
+  assert.deepEqual(sentBubbles(hello, [...hello, ...album(400), ...answer], FRAME, [front, side], { sentAt: MINUTES }), both);
+  // The row as OCR reads it: a bar as a letter or a figure, or a line for each word.
+  for (const row of ['Save ｜ Save as.. I Share | Send to Keep Memo', 'Save | Save as... 1 Share']) {
+    assert.deepEqual(sentBubbles(hello, album(400, 'Read 9:19 PM', row), FRAME, [front, side], { sentAt: MINUTES }), both, row);
+  }
+  const words = [l('9:19 PM', 600, 400, 48, 11), l('Save', 656, 422, 30, 12), l('Save as...', 694, 421, 54, 15), l('Share', 760, 422, 34, 12)];
+  assert.deepEqual(sentBubbles(hello, words, FRAME, [front, side], { sentAt: MINUTES }), both);
+  // One that LINE shows as a file, name and all, counts by its name.
+  assert.deepEqual(sentBubbles([], mine('front.jpg', 540), FRAME, [front], { sentAt: MINUTES }), { seen: ['front.jpg'], missing: [], films: [], pictures: [] });
+});
+
+test('sentBubbles: another time, a message of mine, a picture of theirs, no time yet or the same as before: not the new picture', () => {
+  const missing = (before, after, files = [front]) => sentBubbles(before, after, FRAME, files, { sentAt: MINUTES }).missing;
+  assert.deepEqual(missing([], album(400, '9:02 PM')), ['front.jpg']);
+  assert.deepEqual(missing([], [l('on my way', 700, 400, 80), l('9:19 PM', 640, 402, 48, 11)]), ['front.jpg']);
+  assert.deepEqual(missing([], [l('9:19 PM', 640, 400, 48, 11), l(ROW, 330, 422, 230, 13)]), ['front.jpg']);
+  assert.deepEqual(missing([], [l(ROW, 656, 422, 230, 13)]), ['front.jpg']);
+  assert.deepEqual(missing(album(400), album(400)), ['front.jpg']);
+  assert.deepEqual(missing(album(400), album(180)), ['front.jpg']); // it moved up for a message
+  // Only a file of a picture's type counts this way.
+  assert.deepEqual(missing([], album(400), [{ name: 'quote.pdf', seconds: null }]), ['quote.pdf']);
+});
+
+test('sentBubbles: a picture sent again within the minutes is new, also when the first one scrolled out', () => {
+  const seen = (before, after) => sentBubbles(before, after, FRAME, [front], { sentAt: MINUTES }).seen;
+  assert.deepEqual(seen(album(400), [...album(150), ...album(400)]), ['front.jpg']);
+  assert.deepEqual(seen(album(400, '9:18 PM'), album(400)), ['front.jpg']);
+  assert.deepEqual(seen(album(400), album(400)), []); // the same minute and only one: it cannot be told
+});
+
+test('sentBubbles: a picture and a document in one send need a new bubble each', () => {
+  const quote = { name: 'quote.pdf', seconds: null };
+  const document = (y) => [l('quote.pdf', 650, y), l('Size: 58 B', 650, y + 30, 90, 14), l('9:19 PM', 600, y + 48, 44, 12), l(ROW, 650, y + 72, 230, 13)];
+  const sent = (after) => sentBubbles([], after, FRAME, [front, quote], { sentAt: MINUTES });
+  assert.deepEqual(sent([...album(200), ...document(300)]), { seen: ['front.jpg', 'quote.pdf'], missing: [], films: [], pictures: ['front.jpg'] });
+  assert.deepEqual(sent(document(300)).missing, ['front.jpg']);
+  assert.deepEqual(sent(album(200)).missing, ['quote.pdf']);
 });
 
 test('uploadPercent: how far LINE says an upload is, as OCR read it in live run 14; null when none is new', () => {

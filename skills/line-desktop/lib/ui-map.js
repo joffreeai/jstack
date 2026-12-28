@@ -225,8 +225,9 @@ export const TEXT = {
   seeMore: /^(see\s?more|顯示更多|查看更多|もっと見る)/i,
   noResults: /^(no results|找不到|沒有結果|該当なし|検索結果はありません)/i,
   // LINE 26.6 puts a row of actions under the newest file bubble, "Save | Save as... | Share"
-  // (live run 11). OCR reads it as one line or a line per word; it is no message text.
+  // (live run 11); LINE 26.7 adds "Send to Keep Memo" to it (live run 15). OCR reads it as one
+  // line or a line per word, and a bar now and then as "I" or "1"; it is no message text.
   fileActions:
-    /^\s*(?:(?:save(?:\s*as)?(?:\s*(?:\.{2,}|…))?|share|儲存|另存(?:新檔)?(?:\s*(?:\.{2,}|…))?|分享|保存|名前を付けて保存|共有)\s*[|｜]?\s*)+$/i,
+    /^\s*(?:(?:save(?:\s*as)?(?:\s*(?:\.{2,}|…))?|share|send\s*to\s*keep\s*memo|儲存|另存(?:新檔)?(?:\s*(?:\.{2,}|…))?|分享|保存|名前を付けて保存|共有)\s*(?:[|｜]|\b[Il1]\b)?\s*)+$/i,
 };
 

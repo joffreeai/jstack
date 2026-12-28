@@ -108,12 +108,12 @@ const PAUSES = new Set([...WAITABLE, 'NOT_FRONT']);
 const WAIT = { quietMs: 20_000, stuckMs: 300_000, maxMs: 1_800_000 };
 
 // After Open or Send: LINE shows a bubble per file at the bottom of the chat (read by OCR, against
-// the chat as it was before): the file's name, or a film with its length. A film's bubble counts
-// once it is uploaded, so whatever is sent next comes after it; the wait goes on while the upload
-// does (WAIT). Whatever LINE asks or says about the files is handled first. Returns { bubble:
-// names, films: the names LINE shows as films, ms }. No bubble for every file by then is
-// SEND_UNCONFIRMED, with a picture of the chat in the log dir, or the stop that kept the chat from
-// being read.
+// the chat as it was before): the file's name, a film with its length, or pictures with the time
+// beside them. A film's bubble counts once it is uploaded, so whatever is sent next comes after it;
+// the wait goes on while the upload does (WAIT). Whatever LINE asks or says about the files is
+// handled first. Returns { bubble: names, films and pictures: the names LINE shows as such, ms }.
+// No bubble for every file by then is SEND_UNCONFIRMED, with a picture of the chat in the log dir,
+// or the stop that kept the chat from being read.
 export function confirmFileBubbles(ctx, session, { before, files, logDir = null }) {
   const { ui } = ctx;
   const start = ctx.now();
@@ -131,7 +131,7 @@ export function confirmFileBubbles(ctx, session, { before, files, logDir = null 
       const area = ui.messageArea();
       paused = null;
       last = sentBubbles(before.lines, area.lines, area.frame, files, { sentAt: minutesAround(start, ctx.now()) });
-      if (!last.missing.length) return { bubble: last.seen, films: last.films, ms: Math.round((ctx.now() - start) * 1000) };
+      if (!last.missing.length) return { bubble: last.seen, films: last.films, pictures: last.pictures, ms: Math.round((ctx.now() - start) * 1000) };
       found = uploadPercent(before.lines, area.lines, area.frame) ?? 'nothing';
       if (found !== 'nothing') percent = found;
     } catch (e) {

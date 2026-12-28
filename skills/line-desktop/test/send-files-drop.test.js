@@ -490,6 +490,37 @@ test('send-files: a film is sent once LINE has uploaded it and shows its length,
   assert.equal(ui.dropSends, 1);
 });
 
+test('send-files: pictures are sent once LINE shows the time beside them; it shows no name', () => {
+  const { ui, ctx } = setup();
+  const { paths } = files(['front.jpg', 'side.png']);
+  const logDir = tempDir('log');
+  const read = ui.messageArea.bind(ui);
+  let sent = null;
+  let reads = 0;
+  ui.addBubbles = () => {
+    sent = ctx.now();
+  };
+  ui.messageArea = () => {
+    const area = read();
+    if (sent === null) return area;
+    reads += 1;
+    if (reads < 3) return area; // the album alone: it is still on its way
+    const t = new Date(sent * 1000);
+    const time = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+    const at = (text, x, y, w, h) => ({ text, confidence: 0.5, box: { x, y, w, h } });
+    area.lines.push(at(time, 600, 500, 48, 11), at('Save | Save as... | Share | Send to Keep Memo', 656, 522, 230, 13));
+    return area;
+  };
+  const out = send(ctx, { file: paths, key: 'd1', logDir });
+  assert.equal(out.status, 'sent');
+  assert.deepEqual(out.confirmed.bubble, ['front.jpg', 'side.png']);
+  assert.deepEqual(out.confirmed.pictures, ['front.jpg', 'side.png']);
+  assert.equal(reads, 3);
+  assert.equal(ui.dropSends, 1);
+  assert.deepEqual(statuses(logDir, 'd1'), ['started', 'committing', 'sent']);
+  assert.equal(readHalt(logDir), null);
+});
+
 test('send-files: an upload that stops showing is SEND_UNCONFIRMED 20 s later; one stuck at a percentage, 5 minutes later', () => {
   for (const [reads, seconds] of [[[7, 36, null], 20], [[7, 36], 300]]) {
     const { ui, ctx, file, logDir } = filmSend(reads);
