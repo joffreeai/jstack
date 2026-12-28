@@ -116,6 +116,7 @@ export function decide(state, hash) {
       throw new LineError('BUSY', 'another process is sending with this key', { pid: state.last?.pid });
     default:
       throw new LineError('UNCERTAIN_PREVIOUS', 'an earlier attempt with this key may have sent', {
+        key: state.last?.key,
         lastStatus: state.last?.status,
         at: state.last?.at,
       });

@@ -28,7 +28,7 @@ export const CODES = {
     action:
       'macOS has stopped describing windows to accessibility: LINE\'s windows read as apps. LINE is running, so do not ask the user to open it or log in. It clears when the display goes off and comes on again: wait for that with `guard --wait SECONDS --wake`, with nothing holding the display on, or skip LINE this run and tell the user.',
   },
-  BUSY: { action: 'Another line-desktop command is driving LINE. Wait for it to finish, then try again.' },
+  BUSY: { action: 'Another command is driving LINE. Wait for it to finish, then try again.' },
   NOT_FRONT: { action: 'LINE could not be brought to the front, or another app took over. Run guard and try again.' },
 
   // chats
@@ -57,18 +57,19 @@ export const CODES = {
   SEND_UNCONFIRMED: {
     stop: true,
     action:
-      'The send step ran (Enter, Open in the file picker, or Send in LINE\'s Send files dialog), or LINE may have sent on its own, but the chat did not show the result: the input did not clear, no new bubble for the file appeared, or the dialog stayed open after Send. Read the chat to see whether it went out, then run resolve.',
+      'The send step ran (Enter, Open in the file picker, or Send), or LINE may have sent on its own, but the chat did not show the result. Read the chat. The message is there with its time: it has gone out, so run `resolve --outcome sent` with the key in details.key. It is there without a time: LINE is still sending it, by itself, so do not send it again, and look later. It is not there: tell the user.',
   },
   UI_NOT_FOUND: { action: 'A LINE control was not found. LINE may have changed; run ax-dump and update lib/ui-map.js.' },
   IDEMPOTENCY_CONFLICT: { action: 'This key was already used with other arguments. Use a new key for a new message.' },
   UNCERTAIN_PREVIOUS: {
     stop: true,
     action:
-      'An earlier attempt with this key may have sent. Read the chat, then run `line-desktop resolve --key KEY --outcome sent|not-sent`.',
+      'An earlier attempt with the key in details.key may have sent. Read the chat, then run `resolve --key KEY --outcome sent|not-sent` with that key. A message without a time is still on its way: do not send it again.',
   },
   HALTED: {
     stop: true,
-    action: 'An earlier command in this log dir stopped on a problem. Fix it with the user, then run `line-desktop clear-halt`.',
+    action:
+      'An earlier command in this log dir stopped on a problem: details.halt names it. Solve it with the user, unless the chat now shows that its message has gone out. Then run `clear-halt`.',
   },
   LOG_DIR_REQUIRED: { action: 'Pass --log-dir with a private folder (for example: a git-ignored _private/ folder).' },
   LOG_DIR_IN_REPO: { action: 'Logs and chat text never go into the line-desktop repo. Pass a --log-dir outside it.' },
@@ -188,9 +189,12 @@ export const CODES = {
       'Screen Recording is off, and chat titles can only be read from the screen. Ask the user to turn on the app that runs the agent under System Settings > Privacy & Security > Screen & System Audio Recording. Never click the prompt yourself.',
   },
 
-  // the virtual tablet (line-tablet, not in use yet)
+  // the virtual tablet (line-tablet)
   TABLET_TOOLS_MISSING: { action: 'Android\'s command-line tools are not where this tool looks for them (details in the message). Install them, or set ANDROID_HOME.' },
-  TABLET_FAILED: { action: 'The virtual tablet did not do what it was told (details). Run `line-tablet stop`, then `line-tablet start`, and try again.' },
+  TABLET_FAILED: {
+    action:
+      'The virtual tablet did not do what it was told (details), as can happen when the Mac is very busy: try again. If it repeats, run `line-tablet stop` first; the next command starts the tablet anew.',
+  },
   TABLET_NO_LINE: { action: 'LINE is not installed on the virtual tablet. Install it first.' },
   TABLET_OFFLINE: { action: 'Check that the Mac is online. If it is, run `line-tablet stop`: the next command starts the tablet again.' },
   TABLET_SIGNED_OUT: { stop: true, action: 'Run `line-tablet sign-in` and give the user its link: he scans the code there with LINE on his phone.' },
@@ -233,7 +237,9 @@ export function errorPayload(err) {
   if (!(err instanceof LineError)) {
     return { code: 'INTERNAL', message: String(err?.message ?? err), action: 'This is a bug in line-desktop; report it.' };
   }
-  const info = CODES[err.code] ?? {};
+  let info = CODES[err.code] ?? {};
+  // After the step that sends, no error means "try again".
+  if (err.details?.logged === 'uncertain' && !info.stop) info = CODES.SEND_UNCONFIRMED;
   const out = { code: err.code, message: err.message, action: info.action ?? '' };
   if (info.stop) out.stop = true;
   if (err.details !== undefined) out.details = err.details;

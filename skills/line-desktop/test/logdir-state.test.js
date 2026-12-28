@@ -65,6 +65,33 @@ test('UI lock older than the stale limit is replaced even if the pid is alive', 
   acquireUiLock({ dir, command: 'read', isAlive: () => true }).release();
 });
 
+test('UI lock: of two that find one left behind, only the first takes it', () => {
+  const dir = tempDir('state');
+  const file = path.join(dir, 'ui.lock');
+  const hold = (pid) => fs.writeFileSync(file, JSON.stringify({ pid, command: 'read', at: Date.now() }));
+  hold(999_999);
+  const whileTheOtherIsQuicker = (pid) => {
+    if (pid === 999_999) hold(process.ppid);
+    return pid !== 999_999;
+  };
+  assert.throws(() => acquireUiLock({ dir, command: 'send-text', isAlive: whileTheOtherIsQuicker }), { code: 'BUSY' });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pid, process.ppid);
+  assert.deepEqual(fs.readdirSync(dir), ['ui.lock']);
+});
+
+test('UI lock: one that was killed while it removed an old lock is in nobody\'s way for more than a minute', () => {
+  const dir = tempDir('state');
+  const turn = path.join(dir, 'ui.lock.removing');
+  const take = () => acquireUiLock({ dir, command: 'read', isAlive: (pid) => pid === process.pid });
+  fs.writeFileSync(path.join(dir, 'ui.lock'), JSON.stringify({ pid: 999_999, command: 'old', at: Date.now() }));
+  fs.mkdirSync(turn);
+  assert.throws(take, { code: 'BUSY' }, 'it can still be at it');
+  fs.utimesSync(turn, new Date(), new Date(Date.now() - 61_000));
+  assert.throws(take, { code: 'BUSY' });
+  take().release();
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
 test('UI lock: a long step refreshes it, so nobody takes it as left behind; only the holder can', () => {
   const dir = tempDir('state');
   const file = path.join(dir, 'ui.lock');

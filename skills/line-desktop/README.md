@@ -1,6 +1,6 @@
 # line-desktop
 
-An agent skill that drives the LINE desktop app on the user's Mac: it checks that it is safe to take over, opens chats, reads them (through LINE's own "Save chat"), sends approved text and files, and adds friends. Agents use this skill instead of one-off scripts.
+An agent skill for LINE on the user's Mac: it opens chats, reads them, sends approved text and files, and adds friends. Agents use this skill instead of one-off scripts.
 
 The skill only does the mechanics. Whether a message may be sent is decided by the workflow that calls it. Chat text and logs live in folders the caller names (for example: git-ignored `_private/` folders), never in this repo.
 
@@ -16,11 +16,11 @@ macOS then also compiles its text recognition for that build: one to three minut
 
 Requirements: macOS with LINE for Mac (built against 26.5), Node 24, and Xcode's command line tools (`swiftc` builds the native helper). The app that runs the agent needs Accessibility and Screen Recording permission, and permission to control System Events (file panels only).
 
-Paths that have not passed a live test refuse unless `--experimental` is passed; `SKILL.md` lists which.
+Paths that have not passed a live test refuse unless `--experimental` is passed; `mac-app.md` lists which.
 
-## How it works
+## How the Mac app's tool works
 
-- `bin/line-desktop` is the CLI; `SKILL.md` is how agents use it.
+- `bin/line-desktop` is the CLI; `mac-app.md` is how agents use it.
 - `native/line-ax.swift` is a small helper on the raw macOS APIs: accessibility (AX) for reading and pressing LINE's controls and menus, CGEvent for clicks and keys, NSPasteboard for the clipboard, IOKit for idle time, Vision for OCR, a shape finder for icons in a screenshot, and a drag source (`drag-files`: a small non-activating panel of its own over the chat, from which it drags files onto LINE the way Finder does; LINE stays in front, and the mouse button is always let go). It decides nothing. It is built on first use into `~/Library/Caches/line-desktop/`, keyed by a hash of its source. The old scripts used System Events, which fails when the Mac is locked; the raw APIs report that instead.
 - `native/panel.applescript` drives LINE's file panels (the save sheet for Save chat, and the open sheet for `send-files --via picker`) through System Events, run by `osascript` with a short time limit on every call. Raw AX calls into a panel took over 20 s in run 4; System Events reads and presses the same sheet quickly. It never moves a panel to another folder (steering it failed in run 5): it reads which folder the panel shows, its rows and buttons, sets a save panel's file name, and presses Save, Open or Cancel. It runs only after the guard has passed, so the Mac is unlocked.
 - LINE 26.5 is a Qt app whose AX tree has the controls (chat list, message list, input box) but no text: chat titles, list rows, menus and dialogs are read from a screenshot by OCR, the chat menu (⋮) is found by its shape, and the file icon is clicked by its position. The chat-list search box is in the tree only while it has focus. LINE's menu bar has no Save chat item (checked on 26.5).

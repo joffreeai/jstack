@@ -2,7 +2,7 @@ import { LineError } from './errors.js';
 
 // Paths that have not passed a live test on the user's Mac yet. Each one refuses unless the
 // caller passes --experimental. When a path passes a live test, delete its entry and its
-// requireVerified call, and move it to "Verified" in SKILL.md, in the same PR.
+// requireVerified call, and change what SKILL.md or mac-app.md says about it, in the same PR.
 export const UNVERIFIED = {
   sendFilesPicker: 'send-files --via picker (LINE\'s file picker)',
   addPersonalFriend: 'add-friend that presses Add for a personal account (a LINE ID without @, or a link that does not name one)',

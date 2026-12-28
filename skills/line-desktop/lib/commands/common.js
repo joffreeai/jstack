@@ -69,13 +69,15 @@ export function runAttempt(job, fn) {
     return fn(job.attempt);
   } catch (e) {
     const status = job.attempt.fail(e);
-    if (e instanceof LineError) {
-      e.details = { ...(e.details ?? {}), logged: status };
-      if (HALT_ON.has(e.code) || status === 'uncertain') {
-        writeHalt(job.logDir, { code: e.code, message: e.message, key: job.key });
+    // After the step that sends, a bug's error (no LineError) also has to say so, and to halt.
+    const error = e instanceof LineError || status !== 'uncertain' ? e : new LineError('SEND_UNCONFIRMED', `an error after the step that sends: ${e.message}`);
+    if (error instanceof LineError) {
+      error.details = { ...error.details, key: job.key, logged: status };
+      if (HALT_ON.has(error.code) || status === 'uncertain') {
+        writeHalt(job.logDir, { code: error.code, message: error.message, key: job.key });
       }
     }
-    throw e;
+    throw error;
   }
 }
 

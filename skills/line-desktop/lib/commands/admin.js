@@ -27,9 +27,12 @@ export function resolveCommand(ctx, opts) {
   if (!opts.key) throw new LineError('USAGE', 'resolve needs --key');
   if (!['sent', 'not-sent'].includes(opts.outcome)) throw new LineError('USAGE', 'resolve needs --outcome sent or not-sent');
   const dir = logDirOf(ctx, opts);
-  const state = keyState(readRecords(dir), opts.key);
+  const records = readRecords(dir);
+  const state = keyState(records, opts.key);
   if (state.status !== 'uncertain') {
-    throw new LineError('USAGE', `nothing to resolve: key ${opts.key} is ${state.status}`);
+    // Of several files each has its own key (KEY#1, KEY#2, …), so say which one it is.
+    const uncertain = [...new Set(records.map((r) => r.key))].filter((key) => key && keyState(records, key).status === 'uncertain');
+    throw new LineError('USAGE', `nothing to resolve: key ${opts.key} is ${state.status}`, { uncertain });
   }
   appendRecord(dir, {
     key: opts.key,
