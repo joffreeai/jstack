@@ -1,0 +1,296 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { LineError } from '../errors.js';
+import { AVD, LINE_PACKAGE, START_OR_STOP_MS } from './device.js';
+
+// Creates the virtual tablet AVD and installs or updates LINE after verifying every APK.
+
+const SYSTEM_IMAGE = 'system-images/android-34/default/arm64-v8a';
+const HOMEBREW_JAVA = '/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home';
+
+export const AVD_CONFIG = `AvdId=line-tablet
+avd.ini.displayname=LINE tablet
+avd.ini.encoding=UTF-8
+PlayStore.enabled=no
+abi.type=arm64-v8a
+hw.cpu.arch=arm64
+hw.cpu.ncore=2
+hw.device.manufacturer=Generic
+hw.device.name=medium_tablet
+hw.initialOrientation=landscape
+hw.lcd.width=1280
+hw.lcd.height=800
+hw.lcd.density=160
+hw.ramSize=1536
+hw.keyboard=yes
+hw.mainKeys=no
+hw.gpu.enabled=yes
+hw.gpu.mode=host
+hw.audioInput=no
+hw.audioOutput=no
+hw.camera.back=none
+hw.camera.front=none
+hw.gps=no
+hw.sdCard=no
+hw.battery=yes
+disk.dataPartition.size=8G
+fastboot.forceColdBoot=yes
+image.sysdir.1=system-images/android-34/default/arm64-v8a/
+showDeviceFrame=no
+tag.id=default
+target=android-34
+`;
+
+// The certificates that sign LINE for Android, as LINE publishes them: https://line.me/.well-known/assetlinks.json
+export const LINE_CERTIFICATES = [
+  'b3540529bcfdbe42896bfcf166e365fd2dad06052866b02cec0ee84b28b03299',
+  'd31cd833af6c1fb7d7cd8a8338b2c1f9c34e9d1dd7da4ffee01c33a02036a364',
+  'e682fe0bcd60907dfed515e0b8a4de03aa1c281d111a07833986602b6098afd2',
+  'e6e8036e01234e919fbe9cf9ea5d210435cfc0542328641aa70a018f52f63cf8',
+];
+
+function isDir(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function defaultAvdHome() {
+  return process.env.ANDROID_AVD_HOME || path.join(os.homedir(), '.android/avd');
+}
+
+function findBuildTools(sdk) {
+  const base = path.join(sdk, 'build-tools');
+  if (!isDir(base)) throw new LineError('TABLET_TOOLS_MISSING', `Android SDK build-tools not found under ${base}`);
+  const versions = fs
+    .readdirSync(base, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .filter((name) => fs.existsSync(path.join(base, name, 'apksigner')) && fs.existsSync(path.join(base, name, 'aapt')))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true })); // the newest first
+  if (!versions.length) {
+    throw new LineError('TABLET_TOOLS_MISSING', `no build-tools directory with apksigner and aapt found under ${base}`);
+  }
+  const dir = path.join(base, versions[0]);
+  return { apksigner: path.join(dir, 'apksigner'), aapt: path.join(dir, 'aapt') };
+}
+
+function findJavaHome(env, homebrewJava) {
+  const home = env.JAVA_HOME || (isDir(homebrewJava) ? homebrewJava : null);
+  if (!home || !fs.existsSync(path.join(home, 'bin/java'))) {
+    throw new LineError(
+      'TABLET_TOOLS_MISSING',
+      `Java 17 or newer is required for apksigner (checked JAVA_HOME and ${homebrewJava})`,
+    );
+  }
+  return home;
+}
+
+function runTool(device, file, args, opts = {}) {
+  const r = device.run(file, args, {
+    timeout: opts.timeoutMs ?? 60_000,
+    maxBuffer: 128 * 1024 * 1024,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    ...(opts.env ? { env: opts.env } : {}),
+  });
+  if (r.error?.code === 'ENOENT') throw new LineError('TABLET_TOOLS_MISSING', `not found: ${file}`);
+  if (r.error?.code === 'ETIMEDOUT') throw new LineError('TIMEOUT', `${path.basename(file)} did not answer in time`);
+  if (r.error) throw new LineError('TABLET_FAILED', `${path.basename(file)}: ${r.error.message}`);
+  return { status: r.status, stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') };
+}
+
+function refuse(file, reason, extra = {}) {
+  const name = path.basename(file);
+  throw new LineError('LINE_PACKAGE_REFUSED', `${name}: ${reason}`, { file: name, reason, ...extra });
+}
+
+function verifySignature(device, apksigner, file, allowed, javaEnv) {
+  const r = runTool(device, apksigner, ['verify', '--print-certs', '-v', file], { env: javaEnv });
+  if (r.status !== 0) {
+    if (/Unable to locate a Java Runtime|UnsupportedClassVersionError|No Java runtime/i.test(r.stderr)) {
+      throw new LineError('TABLET_TOOLS_MISSING', 'apksigner needs a Java 17 or newer runtime', {
+        stderr: r.stderr.trim().slice(-400),
+      });
+    }
+    refuse(file, 'apksigner verification failed', { stderr: r.stderr.trim().slice(-400) });
+  }
+  if (!/^Verified using v3 scheme \(APK Signature Scheme v3\): true\s*$/m.test(r.stdout)) {
+    refuse(file, 'not verified using APK Signature Scheme v3');
+  }
+  const digests = [];
+  for (const line of r.stdout.split(/\r?\n/)) {
+    if (/^\s*Source Stamp\b/i.test(line)) continue;
+    const m = line.match(/certificate SHA-256 digest:\s*(\S+)/);
+    if (m) digests.push(m[1].toLowerCase());
+  }
+  if (!digests.length) refuse(file, 'no signer SHA-256 certificate digest found');
+  for (const digest of digests) {
+    if (!allowed.has(digest)) refuse(file, 'not signed with a certificate that LINE publishes', { digest });
+  }
+}
+
+function inspectBadging(device, aapt, file) {
+  const r = runTool(device, aapt, ['dump', 'badging', file], { timeoutMs: 30_000 });
+  if (r.status !== 0) refuse(file, 'aapt could not read package metadata', { stderr: r.stderr.trim().slice(-400) });
+  const pkgLine = r.stdout.match(/^package:\s+(.+)$/m)?.[1];
+  if (!pkgLine) refuse(file, 'missing package header in aapt output');
+  const pkg = pkgLine.match(/\bname='([^']*)'/)?.[1] ?? '';
+  const versionCode = pkgLine.match(/\bversionCode='([^']*)'/)?.[1] ?? '';
+  const versionName = pkgLine.match(/\bversionName='([^']*)'/)?.[1] ?? '';
+  const split = pkgLine.match(/\bsplit='([^']*)'/)?.[1] ?? null;
+  if (pkg !== LINE_PACKAGE) refuse(file, `package is '${pkg}', expected '${LINE_PACKAGE}'`);
+  if (!versionCode) refuse(file, 'missing versionCode');
+  if (split === null && !versionName) refuse(file, 'base APK has no versionName');
+  const hasArm64 = /^native-code:.*\barm64-v8a\b/m.test(r.stdout);
+  return { file, name: path.basename(file), versionCode, versionName, split, hasArm64 };
+}
+
+function listApks(dir) {
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && /\.apk$/i.test(e.name))
+    .map((e) => path.join(dir, e.name))
+    .sort();
+}
+
+// Waits until the tablet is ready for use, and starts it if it is off, or going off just now. One that does not get
+// ready is turned off, because on a very busy Mac a start can hang for good: so the next command starts it anew.
+export async function startAndWait(
+  device,
+  { timeoutMs = START_OR_STOP_MS, pollMs = 1000, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {},
+) {
+  const begin = now();
+  let started = false;
+  const isReady = () => {
+    started ||= device.start();
+    if (!device.isBooted()) return false;
+    device.keepOn({ now: true });
+    return device.isBooted(); // its watch may have run out right before
+  };
+  while (!isReady()) {
+    if (now() - begin > timeoutMs) {
+      device.stop({ timeoutMs: 60_000 });
+      throw new LineError('TIMEOUT', `the tablet did not start in ${timeoutMs / 1000} s and was turned off, so try again`);
+    }
+    await sleep(pollMs);
+  }
+  return { started, seconds: Math.round((now() - begin) / 1000) };
+}
+
+export async function createTablet(
+  device,
+  { avdHome = defaultAvdHome(), timeoutMs = START_OR_STOP_MS, pollMs = 1000, now = Date.now, sleep } = {},
+) {
+  const home = path.resolve(avdHome);
+  const iniFile = path.join(home, `${AVD}.ini`);
+  const avdDir = path.join(home, `${AVD}.avd`);
+  if (fs.existsSync(iniFile) || fs.existsSync(avdDir)) {
+    throw new LineError('TABLET_EXISTS', `virtual tablet already exists in ${home}`);
+  }
+  const imageDir = path.join(device.sdk, SYSTEM_IMAGE);
+  if (!isDir(imageDir)) {
+    throw new LineError('TABLET_IMAGE_MISSING', `system image not found: ${imageDir}`);
+  }
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(avdDir, { mode: 0o700 });
+  const ini = `avd.ini.encoding=UTF-8\npath=${avdDir}\npath.rel=avd/${AVD}.avd\ntarget=android-34\n`;
+  fs.writeFileSync(iniFile, ini, { mode: 0o600 });
+  fs.writeFileSync(path.join(avdDir, 'config.ini'), AVD_CONFIG, { mode: 0o600 });
+  await startAndWait(device, { timeoutMs, pollMs, now, sleep });
+  device.configure();
+  return { created: avdDir };
+}
+
+export async function installLine(
+  device,
+  fromPath,
+  {
+    env = process.env,
+    homebrewJava = HOMEBREW_JAVA,
+    certificates = LINE_CERTIFICATES,
+    timeoutMs = START_OR_STOP_MS,
+    pollMs = 1000,
+    now = Date.now,
+    sleep,
+  } = {},
+) {
+  if (!fromPath) throw new LineError('USAGE', 'install needs --from PATH');
+  const resolved = path.resolve(fromPath);
+  let stat;
+  try {
+    stat = fs.statSync(resolved);
+  } catch {
+    throw new LineError('FILE_MISSING', `not found: ${fromPath}`);
+  }
+
+  const { apksigner, aapt } = findBuildTools(device.sdk);
+  const javaHome = findJavaHome(env, homebrewJava);
+  const javaEnv = {
+    ...env,
+    JAVA_HOME: javaHome,
+    PATH: `${path.join(javaHome, 'bin')}${path.delimiter}${env.PATH ?? ''}`,
+  };
+  const allowed = new Set(certificates);
+
+  // The files are checked and installed from a private copy, because the tablet's start lies between
+  // the two: nothing can change them in the meantime.
+  fs.mkdirSync(device.state, { recursive: true, mode: 0o700 });
+  const dir = fs.mkdtempSync(path.join(device.state, 'install-'));
+  const copy = (file) => fs.copyFileSync(file, path.join(dir, path.basename(file)), fs.constants.COPYFILE_FICLONE);
+  try {
+    if (stat.isDirectory()) {
+      listApks(resolved).forEach(copy);
+    } else if (/\.apk$/i.test(resolved)) {
+      copy(resolved);
+    } else if (/\.(?:xapk|apks|zip)$/i.test(resolved)) {
+      const r = runTool(device, '/usr/bin/unzip', ['-j', '-o', '-qq', resolved, '*.apk', '-d', dir]);
+      if (r.status !== 0) refuse(resolved, 'could not unpack archive', { stderr: r.stderr.trim().slice(-400) });
+    } else {
+      refuse(resolved, 'expected a folder, an .apk file, or an .xapk/.apks archive');
+    }
+    const apks = listApks(dir);
+    if (!apks.length) refuse(resolved, 'no .apk files in it');
+
+    const infos = [];
+    for (const file of apks) {
+      verifySignature(device, apksigner, file, allowed, javaEnv);
+      infos.push(inspectBadging(device, aapt, file));
+    }
+
+    const bases = infos.filter((i) => i.split === null);
+    if (bases.length === 0) refuse(resolved, 'no base APK found (only splits)');
+    if (bases.length > 1) {
+      refuse(bases[1].file, `multiple base APKs found (${bases.map((b) => b.name).join(', ')})`);
+    }
+    const base = bases[0];
+    const splits = infos.filter((i) => i.split !== null);
+    for (const split of splits) {
+      if (split.versionCode !== base.versionCode) {
+        refuse(split.file, `versionCode '${split.versionCode}' does not match base '${base.versionCode}'`);
+      }
+    }
+    if (!infos.some((i) => i.hasArm64)) {
+      refuse(base.file, 'no APK provides arm64-v8a native code');
+    }
+
+    await startAndWait(device, { timeoutMs, pollMs, now, sleep });
+    const before = device.lineVersion();
+    device.installApks([base.file, ...splits.map((s) => s.file)]);
+    const line = device.lineVersion();
+    if (line !== base.versionName) {
+      throw new LineError('TABLET_FAILED', `installed LINE version is ${line ?? 'missing'}, expected ${base.versionName}`, {
+        before,
+        line,
+        expected: base.versionName,
+      });
+    }
+    device.settlePermissions();
+    return { before, line };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}

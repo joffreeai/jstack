@@ -197,7 +197,7 @@ export const CODES = {
   },
   TABLET_NO_LINE: { action: 'LINE is not installed on the virtual tablet. Install it first.' },
   TABLET_OFFLINE: { action: 'Check that the Mac is online. If it is, run `line-tablet stop`: the next command starts the tablet again.' },
-  TABLET_SIGNED_OUT: { stop: true, action: 'Run `line-tablet sign-in` and give the user its link: he scans the code there with LINE on his phone.' },
+  TABLET_SIGNED_OUT: { stop: true, action: 'Run `line-tablet sign-in` and give the user its link: it opens on this Mac, and shows a code to scan with LINE on the phone.' },
   TABLET_SCREEN: {
     action:
       'LINE on the tablet showed a screen this tool does not know. With --log-dir, details.screenshot is a picture of it: look at it, then try again. If it repeats, lib/android/line.js needs a change.',
