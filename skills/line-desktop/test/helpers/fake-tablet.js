@@ -2,8 +2,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LINE_PACKAGE } from '../../lib/android/device.js';
+import { hostOf } from '../../lib/android/host.js';
 
 // Shared in-memory fakes for line-tablet tests. Everything here is invented.
+
+// The three kinds of computer, whichever one the tests run on.
+const env = { SystemRoot: 'C:\\Windows', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' };
+export const HOSTS = {
+  mac: hostOf({ platform: 'darwin', arch: 'arm64', env, home: '/Users/me' }),
+  linux: hostOf({ platform: 'linux', arch: 'x64', env, home: '/home/me' }),
+  windows: hostOf({ platform: 'win32', arch: 'x64', env, home: 'C:\\Users\\me' }),
+};
 
 export function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `line-tablet-test-${prefix}-`));
@@ -64,9 +73,11 @@ export function lineWindow(content, packageName = LINE_PACKAGE) {
 export class FakeDevice {
   constructor(opts = {}) {
     this.calls = [];
+    this.host = opts.host ?? HOSTS.mac;
     this.running = opts.running ?? false;
     this.booted = opts.booted ?? this.running;
     this.version = opts.version === undefined ? '16.1.0' : opts.version;
+    this.online = opts.online ?? true;
     this.front = opts.front ?? `${LINE_PACKAGE}/.activity.LoginActivity`;
     this.windows = opts.windows ?? lineWindow([]);
     this.picture = opts.picture ?? makePicture(600, 600);
@@ -114,6 +125,10 @@ export class FakeDevice {
     return true;
   }
 
+  lastWords() {
+    return ['ERROR | made up'];
+  }
+
   keepOn(options) {
     this.log('keepOn', options);
   }
@@ -148,6 +163,10 @@ export class FakeDevice {
     return this.version;
   }
 
+  isOnline() {
+    return this.online;
+  }
+
   settlePermissions() {
     this.log('settlePermissions');
   }
@@ -171,6 +190,10 @@ export class FakeDevice {
 
   leaveLine() {
     this.log('leaveLine');
+  }
+
+  endLine() {
+    this.log('endLine');
   }
 
   frontActivity() {

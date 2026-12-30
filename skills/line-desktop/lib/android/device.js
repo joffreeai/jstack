@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { LineError } from '../errors.js';
 import { stateDir } from '../state.js';
 import { waitUntil } from '../time.js';
+import { hostOf } from './host.js';
 
 // The virtual tablet: an Android emulator without a window, in which LINE's own Android app runs
 // as a sub device of the account. Everything that calls adb, the emulator or Google's `android`
@@ -14,7 +15,7 @@ export const AVD = 'line-tablet';
 export const CONSOLE_PORT = 5580; // adb calls the tablet emulator-5580
 export const LINE_PACKAGE = 'jp.naver.line.android';
 
-// A start takes 20 s and a stop 10 s, but on a busy Mac either has taken more than 3 minutes.
+// A start takes 20 s and a stop 10 s, but on a busy computer either has taken more than 3 minutes.
 export const START_OR_STOP_MS = 480_000;
 
 // How long a call to the tablet may take, where nothing else is said. Most take under a second. But on a Mac with
@@ -26,14 +27,14 @@ export const SCREEN = { width: 1280, height: 800, density: 160 };
 
 // -no-snapshot: always a real boot (about 20 s), so LINE's data never goes back in time.
 // -lowram: without it the emulator raises any smaller --memory to 2.5 GB for this Android version.
-const FLAGS = ['-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-metrics', '-no-sim', '-gpu', 'host', '-lowram', '-memory', '1536'];
+const FLAGS = ['-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-metrics', '-no-sim', '-lowram'];
 
 // What start() keeps in the state folder: the emulator's pid, and what it says.
 const PID = 'tablet.pid';
 const LOG = 'tablet.log';
 
 // The tablet's own watch: LINE goes to the background after 3 minutes in which no command gave a sign of life, and
-// the tablet turns itself off after 10. It takes 1.5 GB of the Mac's memory, and is ready again in under a minute.
+// the tablet turns itself off after 10. It takes 1.5 to 3 GB of memory, and is ready again in under a minute.
 const WATCH = '/data/local/tmp/line-tablet-watch';
 const WATCH_STEPS = 'sleep 180; input keyevent HOME; sleep 420; svc power shutdown';
 const SIGN_EVERY_MS = 60_000;
@@ -45,22 +46,19 @@ const OUTBOX = '/sdcard/Download/line-send';
 // puts there. The tablet holds nothing else.
 const ALLOWED = ['POST_NOTIFICATIONS', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_VISUAL_USER_SELECTED'];
 
-function sdkDir() {
-  return process.env.ANDROID_HOME || path.join(os.homedir(), 'Library/Android/sdk');
-}
-
 export class Device {
-  constructor({ sdk = sdkDir(), state = stateDir(), run = spawnSync, launch = spawn } = {}) {
-    this.sdk = sdk;
+  constructor({ host = hostOf(), state = stateDir(), run = spawnSync, launch = spawn } = {}) {
+    const program = (name) => path.join(host.sdk, `${name}${host.exe}`);
+    this.host = host;
     this.state = state;
-    this.run = run;
+    this.run = (file, args, options) => run(file, args, { windowsHide: true, ...options });
     this.launch = launch;
     this.serial = `emulator-${CONSOLE_PORT}`;
     this.lastSign = 0;
     this.bin = {
-      adb: path.join(sdk, 'platform-tools/adb'),
-      emulator: path.join(sdk, 'emulator/emulator'),
-      android: path.join(sdk, 'cmdline-tools/latest/bin/android'),
+      adb: program('platform-tools/adb'),
+      emulator: program('emulator/emulator'),
+      android: program('cmdline-tools/latest/bin/android'),
     };
   }
 
@@ -88,8 +86,8 @@ export class Device {
     return this.adb(['shell', command], opts).replace(/\r/g, '').trim();
   }
 
-  // Google's tool, which looks at the screen and types. When the Mac is busy it fails now and then, so it gets three
-  // tries, except where it says how else to ask.
+  // Google's tool, which looks at the screen and types. When the computer is busy it fails now and then, so it gets
+  // three tries, except where it says how else to ask.
   android(args, { again = ['TABLET_FAILED'], ...opts }) {
     for (let tries = 1; ; tries++) {
       this.keepOn();
@@ -121,9 +119,14 @@ export class Device {
   hasProcess() {
     const pid = this.kept(PID);
     if (!pid) return false;
-    // By its name: after a restart of the Mac, another program may have that pid.
-    const { stdout } = this.run('/bin/ps', ['-o', 'comm=', '-p', pid], { encoding: 'utf8' });
-    return /\/(emulator|qemu-system-[\w-]+)$/.test(String(stdout).trim());
+    // By its name: after a restart of the computer, another program may have that pid.
+    const { stdout } = this.run(...this.host.nameOf(pid), { encoding: 'utf8' });
+    return /(\/|^")(emulator|qemu-system-[\w-]+)(\.exe".*)?$/.test(String(stdout).trim());
+  }
+
+  // What the emulator has said last, for whoever wonders why it ended. On Windows it says it in colours.
+  lastWords() {
+    return stripVTControlCharacters(this.kept(LOG)).trim().split(/\r?\n/).slice(-12);
   }
 
   // Ready for use. The second of these is set from the moment on when it is told to go off.
@@ -131,7 +134,7 @@ export class Device {
     return this.isRunning() && this.shell('getprop sys.boot_completed; getprop sys.shutdown.requested', { allowFail: true }) === '1';
   }
 
-  // Gives the tablet a sign of life, which starts its watch anew. The watch runs in the tablet, so nothing on the Mac
+  // Gives the tablet a sign of life, which starts its watch anew. The watch runs in the tablet, so nothing outside
   // has to wait for it, and a command that is killed leaves nothing behind: not even its chat, where new messages
   // would count as read as long as it is open in front. Never an error: what the command does matters more, and the
   // next look tries again.
@@ -153,11 +156,14 @@ export class Device {
   // one, the other programs on a busy Mac left it so little that a start took 7 minutes, or never ended.
   start() {
     if (this.isRunning()) return false;
+    if (!fs.existsSync(this.bin.emulator)) throw new LineError('TABLET_TOOLS_MISSING', `not found: ${this.bin.emulator}`);
     fs.mkdirSync(this.state, { recursive: true, mode: 0o700 });
     const log = fs.openSync(path.join(this.state, LOG), 'w', 0o600);
-    const child = this.launch(this.bin.emulator, ['-avd', AVD, '-port', String(CONSOLE_PORT), ...FLAGS], {
+    const { ram, gpu } = this.host;
+    const child = this.launch(this.bin.emulator, ['-avd', AVD, '-port', String(CONSOLE_PORT), ...FLAGS, '-memory', String(ram), '-gpu', gpu], {
       detached: true,
       stdio: ['ignore', log, log],
+      windowsHide: true,
     });
     fs.closeSync(log);
     child.unref();
@@ -166,9 +172,9 @@ export class Device {
   }
 
   // Shuts Android down in order, so that LINE's data is written out, and waits until the tablet is off. One that has
-  // just been started does not take it yet, so it is told until it says so. It need not be ready: on a very busy Mac
-  // a start can hang for good. One that hangs so early that Android does not hear this is ended from outside, which
-  // costs LINE nothing, because it has not run yet. (`reboot -p` is quicker, but does not tell the apps.)
+  // just been started does not take it yet, so it is told until it says so. It need not be ready: on a very busy
+  // computer a start can hang for good. One that hangs so early that Android does not hear this is ended from outside,
+  // which costs LINE nothing, because it has not run yet. (`reboot -p` is quicker, but does not tell the apps.)
   stop({ timeoutMs = START_OR_STOP_MS } = {}) {
     if (!this.isRunning()) return false;
     const isOff = () => {
@@ -179,7 +185,7 @@ export class Device {
     };
     if (waitUntil(isOff, { timeoutMs })) return true;
     if (this.hasProcess() && this.kept(LOG) && !this.kept(LOG).includes('Boot completed')) {
-      this.run('/bin/kill', ['-9', this.kept(PID)]);
+      this.run(...this.host.end(this.kept(PID)));
       if (waitUntil(() => !this.isRunning(), { timeoutMs: 20_000 })) return true;
     }
     throw new LineError('TIMEOUT', `the tablet did not turn off in ${timeoutMs / 1000} s`);
@@ -213,7 +219,7 @@ export class Device {
   }
 
   // The screen as a PNG file. The tablet makes it, because a whole screen of pixels takes many
-  // seconds to come over when the Mac is busy.
+  // seconds to come over when the computer is busy.
   screenshot() {
     const file = this.adb(['exec-out', 'screencap', '-p'], { binary: true });
     if (file.toString('latin1', 1, 4) !== 'PNG') throw new LineError('TABLET_FAILED', 'the tablet gave no picture of its screen');
@@ -259,8 +265,8 @@ export class Device {
     return this.shell("date '+%F %H:%M'");
   }
 
-  // Sets it by the Mac's. Android compares its clock with the internet's only every 18 hours, and a Mac that has
-  // slept may have left it behind.
+  // Sets it by the computer's. Android compares its clock with the internet's only every 18 hours, and a computer
+  // that has slept may have left it behind.
   setClock(ms = Date.now()) {
     this.shell(`cmd alarm set-time ${ms}`);
   }
@@ -303,14 +309,13 @@ export class Device {
         'settings put global transition_animation_scale 0 && ' +
         'settings put global animator_duration_scale 0 && ' +
         'settings put global heads_up_notifications_enabled 0 && ' + // a tap on such a banner would open its chat
-        'settings put secure long_press_timeout 600000 && ' + // on a busy Mac a drag can begin slowly, and LINE opened a chat's menu ("Hide")
-        'svc bluetooth disable && ' + // it crashes when the Mac is busy, and Android then says so in front of LINE
-        'cmd alarm set-timezone Asia/Taipei',
+        'settings put secure long_press_timeout 600000 && ' + // on a busy computer a drag can begin slowly, and LINE opened a chat's menu ("Hide")
+        'svc bluetooth disable', // it crashes when the computer is busy, and Android then says so in front of LINE
     );
   }
 
   installApks(files) {
-    this.adb(['install-multiple', '-r', ...files], { timeoutMs: 300_000 });
+    this.adb(['install-multiple', '-r', ...files], { timeoutMs: 600_000 }); // on a slow computer it has taken more than 5 minutes
   }
 
   // Answers Android's permission questions before LINE asks them, so that no prompt ever covers it.

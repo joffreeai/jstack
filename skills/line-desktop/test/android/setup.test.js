@@ -3,9 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { AVD, Device, LINE_PACKAGE } from '../../lib/android/device.js';
-import { AVD_CONFIG, LINE_CERTIFICATES, createTablet, installLine, startAndWait } from '../../lib/android/setup.js';
-import { errorPayload } from '../../lib/errors.js';
-import { FakeDevice, tempDir } from '../helpers/fake-tablet.js';
+import { LINE_CERTIFICATES, createTablet, installLine, startAndWait } from '../../lib/android/setup.js';
+import { FakeDevice, HOSTS, tempDir } from '../helpers/fake-tablet.js';
 
 const GOOD_CERT = 'b3540529bcfd0123456789abcdef0123456789abcdef0123456789abcdef0123';
 const GOOD_CERT_2 = 'd31cd833af6c0123456789abcdef0123456789abcdef0123456789abcdef0123';
@@ -47,7 +46,7 @@ function badgingOut({ pkg = LINE_PACKAGE, versionCode = '160100', versionName = 
   return `${lines.join('\n')}\n`;
 }
 
-function makeSdk(t, { withImage = true, buildTools = ['34.0.0', '35.0.1', '9.0.0'] } = {}) {
+function makeSdk(t, { kind = HOSTS.mac, withImage = true, buildTools = ['34.0.0', '35.0.1', '9.0.0'] } = {}) {
   const sdk = tempDir('sdk');
   const state = tempDir('state');
   const javaHome = tempDir('jdk');
@@ -56,26 +55,60 @@ function makeSdk(t, { withImage = true, buildTools = ['34.0.0', '35.0.1', '9.0.0
     fs.rmSync(state, { recursive: true, force: true });
     fs.rmSync(javaHome, { recursive: true, force: true });
   });
-  if (withImage) {
-    fs.mkdirSync(path.join(sdk, 'system-images/android-34/default/arm64-v8a'), { recursive: true });
-  }
+  const add = (file) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+  };
+  add(path.join(sdk, `emulator/emulator${kind.exe}`));
+  if (withImage) fs.mkdirSync(path.join(sdk, kind.image), { recursive: true });
   for (const ver of buildTools) {
-    const dir = path.join(sdk, 'build-tools', ver);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'apksigner'), '');
-    fs.writeFileSync(path.join(dir, 'aapt'), '');
+    add(path.join(sdk, 'build-tools', ver, 'lib/apksigner.jar'));
+    add(path.join(sdk, 'build-tools', ver, `aapt${kind.exe}`));
   }
-  fs.mkdirSync(path.join(javaHome, 'bin'), { recursive: true });
-  fs.writeFileSync(path.join(javaHome, 'bin/java'), '');
-  return { sdk, state, javaHome };
+  add(path.join(javaHome, `bin/java${kind.exe}`));
+  return { host: { ...kind, sdk }, sdk, state, javaHome };
 }
 
+// The tablet as the user's Mac has had it since 27 December 2026.
+const MAC_CONFIG = `AvdId=line-tablet
+avd.ini.displayname=LINE tablet
+avd.ini.encoding=UTF-8
+PlayStore.enabled=no
+abi.type=arm64-v8a
+hw.cpu.arch=arm64
+hw.cpu.ncore=2
+hw.device.manufacturer=Generic
+hw.device.name=medium_tablet
+hw.initialOrientation=landscape
+hw.lcd.width=1280
+hw.lcd.height=800
+hw.lcd.density=160
+hw.ramSize=1536
+hw.keyboard=yes
+hw.mainKeys=no
+hw.gpu.enabled=yes
+hw.gpu.mode=host
+hw.audioInput=no
+hw.audioOutput=no
+hw.camera.back=none
+hw.camera.front=none
+hw.gps=no
+hw.sdCard=no
+hw.battery=yes
+disk.dataPartition.size=8G
+fastboot.forceColdBoot=yes
+image.sysdir.1=system-images/android-34/default/arm64-v8a/
+showDeviceFrame=no
+tag.id=default
+target=android-34
+`;
+
 test('createTablet: refuses TABLET_EXISTS when ini or avd folder already exists, leaving files intact', async (t) => {
-  const { sdk, state } = makeSdk(t);
+  const { host, state } = makeSdk(t);
   const avdHome = tempDir('avd');
   t.after(() => fs.rmSync(avdHome, { recursive: true, force: true }));
 
-  const device = new Device({ sdk, state, run: () => ({ status: 0, stdout: '', stderr: '' }), launch: () => ({ pid: 1, unref() {} }) });
+  const device = new Device({ host, state, run: () => ({ status: 0, stdout: '', stderr: '' }), launch: () => ({ pid: 1, unref() {} }) });
 
   // Existing .ini
   const ini = path.join(avdHome, `${AVD}.ini`);
@@ -90,29 +123,21 @@ test('createTablet: refuses TABLET_EXISTS when ini or avd folder already exists,
   await assert.rejects(() => createTablet(device, { avdHome }), { code: 'TABLET_EXISTS' });
 });
 
-test('createTablet: refuses TABLET_IMAGE_MISSING with the sdk install command in its action', async (t) => {
-  const { sdk, state } = makeSdk(t, { withImage: false });
-  const avdHome = tempDir('avd');
-  t.after(() => fs.rmSync(avdHome, { recursive: true, force: true }));
+test('createTablet: refuses TABLET_IMAGE_MISSING with the command that installs it', async (t) => {
+  for (const [name, image] of [['mac', 'default;arm64-v8a'], ['linux', 'google_apis;x86_64'], ['windows', 'google_apis;x86_64']]) {
+    const { host, sdk, state } = makeSdk(t, { kind: HOSTS[name], withImage: false });
+    const avdHome = tempDir('avd');
+    t.after(() => fs.rmSync(avdHome, { recursive: true, force: true }));
 
-  const device = new Device({ sdk, state, run: () => ({ status: 0, stdout: '', stderr: '' }), launch: () => ({ pid: 1, unref() {} }) });
-  await assert.rejects(
-    () => createTablet(device, { avdHome }),
-    (err) => {
-      assert.equal(err.code, 'TABLET_IMAGE_MISSING');
-      assert.ok(
-        errorPayload(err).action.includes(
-          '~/Library/Android/sdk/cmdline-tools/latest/bin/android --no-metrics sdk install "system-images;android-34;default;arm64-v8a"',
-        ),
-      );
-      return true;
-    },
-  );
-  assert.equal(fs.existsSync(path.join(avdHome, `${AVD}.ini`)), false);
+    const device = new Device({ host, state, run: () => ({ status: 0, stdout: '', stderr: '' }), launch: () => ({ pid: 1, unref() {} }) });
+    const install = `"${path.join(sdk, `cmdline-tools/latest/bin/android${host.exe}`)}" --no-metrics sdk install "system-images;android-34;${image}"`;
+    await assert.rejects(() => createTablet(device, { avdHome }), { code: 'TABLET_IMAGE_MISSING', details: { install } });
+    assert.equal(fs.existsSync(path.join(avdHome, `${AVD}.ini`)), false);
+  }
 });
 
 test('createTablet: writes ini and config.ini with 0600/0700, starts, waits until booted, and configures settings', async (t) => {
-  const { sdk, state } = makeSdk(t);
+  const { host, state } = makeSdk(t);
   const avdHome = tempDir('avd');
   t.after(() => fs.rmSync(avdHome, { recursive: true, force: true }));
 
@@ -120,7 +145,7 @@ test('createTablet: writes ini and config.ini with 0600/0700, starts, waits unti
   let started = false;
   const shellCommands = [];
   const device = new Device({
-    sdk,
+    host,
     state,
     launch() {
       started = true;
@@ -154,7 +179,7 @@ test('createTablet: writes ini and config.ini with 0600/0700, starts, waits unti
     fs.readFileSync(iniPath, 'utf8'),
     `avd.ini.encoding=UTF-8\npath=${avdDir}\npath.rel=avd/${AVD}.avd\ntarget=android-34\n`,
   );
-  assert.equal(fs.readFileSync(cfgPath, 'utf8'), AVD_CONFIG);
+  assert.equal(fs.readFileSync(cfgPath, 'utf8'), MAC_CONFIG);
 
   // Boot waited, its watch started, and initial settings applied
   assert.equal(bootPolls, 3);
@@ -164,7 +189,52 @@ test('createTablet: writes ini and config.ini with 0600/0700, starts, waits unti
   assert.match(settings, /settings put global window_animation_scale 0/);
   assert.match(settings, /settings put global transition_animation_scale 0/);
   assert.match(settings, /settings put global animator_duration_scale 0/);
-  assert.match(settings, /cmd alarm set-timezone Asia\/Taipei/);
+});
+
+test('createTablet: Linux and Windows get the Android that also runs LINE\'s ARM code', async (t) => {
+  for (const kind of [HOSTS.linux, HOSTS.windows]) {
+    const { host, state } = makeSdk(t, { kind });
+    const avdHome = tempDir('avd');
+    t.after(() => fs.rmSync(avdHome, { recursive: true, force: true }));
+    const device = new Device({ host, state, launch: () => ({ pid: 54321, unref() {} }), run: () => ({ status: 0, stdout: '', stderr: '' }) });
+    device.isBooted = () => true;
+    await createTablet(device, { avdHome });
+    const config = fs.readFileSync(path.join(avdHome, `${AVD}.avd/config.ini`), 'utf8');
+    assert.deepEqual(
+      config.split('\n').filter((line) => !MAC_CONFIG.split('\n').includes(line)),
+      ['abi.type=x86_64', 'hw.cpu.arch=x86_64', 'hw.ramSize=2048', 'hw.gpu.mode=auto', 'image.sysdir.1=system-images/android-34/google_apis/x86_64/', 'tag.id=google_apis'],
+    );
+  }
+});
+
+test('createTablet: when the emulator cannot run here, it says why, and nothing is left in the way of the next try', async (t) => {
+  const { host, state } = makeSdk(t, { kind: HOSTS.linux });
+  const avdHome = tempDir('avd');
+  t.after(() => fs.rmSync(avdHome, { recursive: true, force: true }));
+  const said = 'ERROR | x86_64 emulation currently requires hardware acceleration!';
+  let runs = false;
+  const device = new Device({
+    host,
+    state,
+    launch(file, args, { stdio: [, log] }) {
+      fs.writeSync(log, `INFO | Android emulator version\n${said}\n`);
+      return { pid: 54321, unref() {} };
+    },
+    run: (file) => ({ status: 0, stdout: file === '/bin/readlink' && runs ? '/sdk/emulator/emulator\n' : '', stderr: '' }),
+  });
+  const create = (options) => createTablet(device, { avdHome, pollMs: 1, ...options });
+  await assert.rejects(create, (e) => e.code === 'TABLET_START_FAILED' && e.details.said.at(-1) === said);
+  assert.deepEqual(fs.readdirSync(avdHome), []);
+  await assert.rejects(create, { code: 'TABLET_START_FAILED' });
+
+  // One that does run is left alone, whatever else goes wrong.
+  device.start = () => (runs = true);
+  device.isBooted = () => runs;
+  device.configure = () => {
+    throw new Error('made up');
+  };
+  await assert.rejects(create, { message: 'made up' });
+  assert.deepEqual(fs.readdirSync(avdHome), [`${AVD}.avd`, `${AVD}.ini`]);
 });
 
 test('startAndWait: a tablet whose start hangs is turned off, so that the next command starts it anew', async () => {
@@ -220,12 +290,14 @@ test('startAndWait: a tablet that is just turning itself off is started again, a
   assert.equal(ready.called('keepOn'), 1);
 
   const broken = new FakeDevice({ running: false, booted: false });
-  await assert.rejects(() => wait(broken, () => (broken.running = false)), { code: 'TIMEOUT' });
+  await assert.rejects(() => wait(broken, () => (broken.running = false)), { code: 'TABLET_START_FAILED', details: { said: broken.lastWords() } });
   assert.equal(broken.called('start'), 1, 'one that ends at once is not started over and over');
 });
 
+const isSigner = ({ args }) => args[0] === '-jar' && args[1].endsWith('/lib/apksigner.jar');
+
 function makeInstallRig(t, opts = {}) {
-  const { sdk, state, javaHome } = makeSdk(t, opts.sdkOpts);
+  const { host, sdk, state, javaHome } = makeSdk(t, opts.sdkOpts);
   const work = tempDir('pkg');
   t.after(() => fs.rmSync(work, { recursive: true, force: true }));
 
@@ -238,7 +310,7 @@ function makeInstallRig(t, opts = {}) {
   let installed = null;
 
   const device = new Device({
-    sdk,
+    host,
     state,
     launch() {
       opts.onStart?.();
@@ -253,14 +325,15 @@ function makeInstallRig(t, opts = {}) {
         const dest = args[dIndex + 1];
         unpackDirSeen = dest;
         unpackModeSeen = fs.statSync(dest).mode & 0o777;
+        assert.equal(fs.readFileSync(args[3], 'utf8'), 'fake-zip');
         for (const name of opts.zipApks ?? ['base.apk', 'config.arm64_v8a.apk']) {
           fs.writeFileSync(path.join(dest, name), 'fake-apk');
         }
         return { status: 0, stdout: '', stderr: '' };
       }
-      if (file.endsWith('/apksigner')) {
+      if (isSigner({ args })) {
         const apk = path.basename(args.at(-1));
-        if (opts.apksigner) return opts.apksigner(apk, runOpts);
+        if (opts.apksigner) return opts.apksigner(apk);
         return { status: 0, stdout: apksignerOut(), stderr: '' };
       }
       if (file.endsWith('/aapt')) {
@@ -326,19 +399,19 @@ test('installLine: all good from .xapk (updates existing LINE without uninstall,
   assert.equal(fs.existsSync(rig.unpackDirSeen()), false);
   assert.ok(rig.unpackDirSeen().startsWith(rig.state));
 
-  // Newest build-tools (35.0.1 over 34.0.0 and 9.0.0) and JAVA_HOME passed to apksigner
-  const signerCall = rig.calls.find((c) => c.file.endsWith('/apksigner'));
-  assert.equal(signerCall.file, path.join(rig.sdk, 'build-tools/35.0.1/apksigner'));
-  assert.equal(signerCall.opts.env.JAVA_HOME, rig.javaHome);
+  // Newest build-tools (35.0.1 over 34.0.0 and 9.0.0), with the Java of JAVA_HOME
+  const signerCall = rig.calls.find(isSigner);
+  assert.equal(signerCall.file, path.join(rig.javaHome, 'bin/java'));
+  assert.deepEqual(signerCall.args.slice(0, -1), ['-jar', path.join(rig.sdk, 'build-tools/35.0.1/lib/apksigner.jar'), 'verify', '--print-certs', '-v']);
 
   // unzip exact flags
   const unzipCall = rig.calls.find((c) => c.file === '/usr/bin/unzip');
-  assert.deepEqual(unzipCall.args.slice(0, 5), ['-j', '-o', '-qq', rig.xapk, '*.apk']);
+  assert.deepEqual(unzipCall.args, ['-j', '-o', '-qq', path.join(rig.unpackDirSeen(), 'archive.zip'), '*.apk', '-d', rig.unpackDirSeen()]);
 
-  // install-multiple -r with 5 minute timeout, never uninstall
+  // install-multiple -r with 10 minute timeout, never uninstall
   const installCall = rig.calls.find((c) => c.args.includes('install-multiple'));
   assert.ok(installCall.args.includes('-r'));
-  assert.equal(installCall.opts.timeout, 300_000);
+  assert.equal(installCall.opts.timeout, 600_000);
   assert.equal(
     rig.calls.some((c) => c.args.includes('uninstall')),
     false,
@@ -367,7 +440,7 @@ test('installLine: installs the files it checked, even when the ones it was give
     });
     const { run } = rig.device;
     rig.device.run = (file, args, opts) => {
-      if (file.endsWith('/apksigner')) checked.push(args.at(-1));
+      if (isSigner({ args })) checked.push(args.at(-1));
       return run(file, args, opts);
     };
     await installLine(rig.device, input === 'folder' ? work : path.join(work, 'base.apk'), {
@@ -398,7 +471,7 @@ test('installLine: refuses a folder without packages and a file of another kind,
   assert.deepEqual(fs.readdirSync(rig.state), []);
 });
 
-test('installLine: Homebrew Java is used when JAVA_HOME is unset', async (t) => {
+test('installLine: without JAVA_HOME, Homebrew\'s Java is used, and then the first on the PATH', async (t) => {
   const rig = makeInstallRig(t, {
     beforeVersion: null,
     afterVersion: '16.1.0',
@@ -406,20 +479,45 @@ test('installLine: Homebrew Java is used when JAVA_HOME is unset', async (t) => 
   });
   const singleApk = path.join(rig.work, 'line.apk');
   fs.writeFileSync(singleApk, 'fake-apk');
+  const java = path.join(rig.javaHome, 'bin');
+  const { host } = rig.device;
 
-  const res = await installLine(rig.device, singleApk, {
-    env: { PATH: '/usr/bin' },
-    homebrewJava: rig.javaHome,
-    certificates: TEST_CERTS,
-    sleep: async () => {},
-  });
-  assert.deepEqual(res, { before: null, line: '16.1.0' });
-  const signerCall = rig.calls.find((c) => c.file.endsWith('/apksigner'));
-  assert.equal(signerCall.opts.env.JAVA_HOME, rig.javaHome);
-  assert.equal(
-    rig.calls.some((c) => c.file === '/usr/bin/unzip'),
-    false,
-  );
+  for (const [folder, PATH] of [[java, '/usr/bin'], [undefined, ['/nowhere', java, '/usr/bin'].join(path.delimiter)]]) {
+    rig.calls.length = 0;
+    rig.device.host = { ...host, java: folder };
+    const res = await installLine(rig.device, singleApk, { env: { PATH }, certificates: TEST_CERTS, sleep: async () => {} });
+    assert.equal(res.line, '16.1.0');
+    assert.equal(rig.calls.find(isSigner).file, path.join(java, 'java'));
+    assert.equal(rig.calls.some((c) => c.file === '/usr/bin/unzip'), false);
+  }
+});
+
+test('installLine on Windows: its own names and programs, any name for the archive, and packages from a folder in it', async (t) => {
+  const rig = makeInstallRig(t, { sdkOpts: { kind: HOSTS.windows } });
+  const { run } = rig.device;
+  const checked = [];
+  const calls = [];
+  rig.device.run = (file, args, opts) => {
+    calls.push([path.basename(file), ...args]);
+    if (file.endsWith('tar.exe')) {
+      assert.equal(fs.readFileSync(args[1], 'utf8'), 'fake-zip');
+      const dir = args[args.indexOf('-C') + 1];
+      fs.mkdirSync(path.join(dir, 'splits'));
+      for (const name of ['base.apk', 'splits/config.arm64_v8a.apk']) fs.writeFileSync(path.join(dir, name), 'fake-apk');
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    if (file.endsWith('tasklist.exe')) return { status: 0, stdout: '"emulator.exe","1","Console","1","9 K"\r\n', stderr: '' };
+    if (isSigner({ args })) checked.push(args.at(-1));
+    return run(file.replace(/\.exe$/, ''), args, opts);
+  };
+  const xapk = path.join(rig.work, 'LINE 安裝檔.xapk');
+  fs.renameSync(rig.xapk, xapk);
+  const res = await installLine(rig.device, xapk, { env: { JAVA_HOME: rig.javaHome }, certificates: TEST_CERTS, sleep: async () => {} });
+  assert.equal(res.line, '16.1.0');
+  assert.doesNotMatch(calls.flat().join(' '), /[^ -~]/, 'tar.exe can\'t open such a name on every Windows');
+  assert.deepEqual(rig.installed().map(([name, , dir]) => path.join(dir, name)), checked);
+  assert.deepEqual(checked.map((file) => path.basename(file)), ['base.apk', 'config.arm64_v8a.apk']);
+  assert.deepEqual([...new Set(calls.map(([program]) => program))].sort(), ['aapt.exe', 'adb.exe', 'java.exe', 'tar.exe', 'tasklist.exe']);
 });
 
 test('installLine: missing build-tools or missing Java fails with TABLET_TOOLS_MISSING', async (t) => {
@@ -430,15 +528,8 @@ test('installLine: missing build-tools or missing Java fails with TABLET_TOOLS_M
   );
 
   const noJava = makeInstallRig(t);
-  await assert.rejects(
-    () =>
-      installLine(noJava.device, noJava.xapk, {
-        env: {},
-        homebrewJava: path.join(noJava.work, 'missing-jdk'),
-        certificates: TEST_CERTS,
-      }),
-    { code: 'TABLET_TOOLS_MISSING' },
-  );
+  noJava.device.host.java = path.join(noJava.work, 'missing-jdk');
+  await assert.rejects(() => installLine(noJava.device, noJava.xapk, { env: {}, certificates: TEST_CERTS }), { code: 'TABLET_TOOLS_MISSING' });
 });
 
 test('installLine: refuses unknown certificate, prefix-only match, two certs with one unknown, and missing v3', async (t) => {

@@ -34,6 +34,7 @@ const T = {
   again: 'Regenerate',
   countdown: /^\d\d:\d\d$/,
   expired: /^The QR code has expired/, // a box over the code, when it has been old for a while
+  offline: /^A network error occurred/, // another one, when LINE has lost the internet
 };
 
 // "Main device" and "Sub device" look the same to accessibility, so the choice is read from the
@@ -57,7 +58,7 @@ export class SignIn {
     this.logDir = logDir;
     this.codes = 0;
     this.opens = 0;
-    this.ready = false; // the tablet has been set up since it was last turned on
+    this.ready = false; // the tablet is online, and set up since it was last turned on
     this.view = { step: 'starting' };
     this.seen = new Set();
   }
@@ -84,8 +85,10 @@ export class SignIn {
       device.start();
       return this.show('starting');
     }
+    device.keepOn(); // on a slow computer LINE can take minutes to show anything
     if (!this.ready) {
       if (!device.lineVersion()) throw new LineError('TABLET_NO_LINE', 'LINE is not installed on the tablet');
+      if (!device.isOnline()) throw new LineError('TABLET_OFFLINE', 'the tablet has no internet'); // the page asks again for a while
       device.settlePermissions();
       device.rotate(0); // the commands hold the tablet upright
       device.setScale(SCALE);
@@ -119,6 +122,13 @@ export class SignIn {
       return this.show('starting');
     }
 
+    // After this one, LINE gets no code any more, also once the internet is back, until it is started anew.
+    if (byText(list, T.offline)) {
+      device.endLine();
+      this.ready = false; // so that the next step waits for the internet
+      return this.show('new-code');
+    }
+
     if (byText(list, T.expired)) {
       const ok = byText(list, T.ok);
       if (ok) device.tap(ok.center);
@@ -144,7 +154,7 @@ export class SignIn {
   }
 
   // LINE may still be loading the code when its countdown starts, so the picture is taken again until
-  // SETTLED. After that it stays until the code changes: when the Mac is busy, each one takes seconds.
+  // SETTLED. After that it stays until the code changes: when the computer is busy, each one takes seconds.
   code(secondsLeft, countdown) {
     const { view } = this;
     const keep = view.step === 'code' && view.secondsLeft < SETTLED && secondsLeft <= view.secondsLeft;

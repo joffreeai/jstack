@@ -73,7 +73,7 @@ function fakeSignIn(overrides = {}) {
 test('sign-in-page: default timing constants match production values', () => {
   assert.equal(TIMES.looking, 6000);
   assert.equal(TIMES.stopTablet, 5 * 60_000);
-  assert.equal(TIMES.giveUp, 60_000);
+  assert.equal(TIMES.giveUp, 120_000);
   assert.equal(TIMES.linger, 15_000);
 });
 

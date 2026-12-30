@@ -1,11 +1,11 @@
 ---
 name: line-desktop
-description: "Read and send in the user's LINE, through LINE's Android app on a virtual tablet on the Mac: find a chat, see what is new, read messages, send an approved text, file, photo or film. It works at any time, also while the user uses the Mac or it is locked. Use when work involves LINE chats with vendors, printers, accountants or partners: \"send on LINE\", \"check LINE\", \"did they reply on LINE\", 讀 LINE, 回 LINE, 傳 LINE, or a LINE ID or line.me link. Not for a LINE Official Account (that is the Messaging API), Messenger or email."
+description: "Read and send in the user's LINE, through LINE's Android app on a virtual tablet on the computer (a Mac, Linux or Windows): find a chat, see what is new, read messages, send an approved text, file, photo or film. It works at any time, also while the user uses the computer or it is locked. Use when work involves LINE chats with vendors, printers, accountants or partners: \"send on LINE\", \"check LINE\", \"did they reply on LINE\", 讀 LINE, 回 LINE, 傳 LINE, or a LINE ID or line.me link. Not for a LINE Official Account (that is the Messaging API), Messenger or email."
 ---
 
 # line-desktop
 
-Mechanics for LINE on the user's Mac: find a chat, read it, send text or files, add a friend. Every command prints one JSON object.
+Mechanics for the user's LINE on a computer: find a chat, read it, send text or files, add a friend. Every command prints one JSON object.
 
 **This skill never decides whether a message may be sent.** The workflow that calls it keeps its own approval rule (for example: the user approves the first message to a new contact). Only call a send command for text or files that rule has approved.
 
@@ -17,7 +17,7 @@ Mechanics for LINE on the user's Mac: find a chat, read it, send text or files, 
 
 There are two tools. Both are signed in as the user.
 
-**`line-tablet`** works in LINE's Android app, on a virtual tablet that runs on the Mac without a window. It needs neither the screen nor the mouse, so it works at any time, also while the user uses the Mac or it is locked. Use it for everything except the two things it can't do: read messages older than two weeks before the tablet was signed in, and press Add for a new friend. Those are for the Mac app's tool.
+**`line-tablet`** works in LINE's Android app, on a virtual tablet that runs on the computer without a window: on a Mac, or [on Linux or Windows](#on-linux-and-windows). It needs neither the screen nor the mouse, so it works at any time, also while the user uses the computer or it is locked. Use it for everything except the two things it can't do: read messages older than two weeks before the tablet was signed in, and press Add for a new friend. Those are for the Mac app's tool.
 
 **`line-desktop`** drives LINE's Mac app with the mouse and the keyboard, so it needs an unlocked Mac that nobody uses. Before its first command, read its guide: [`mac-app.md`](mac-app.md).
 
@@ -28,8 +28,8 @@ LT() { node ~/.agents/skills/line-desktop/bin/line-tablet "$@"; }   # a function
 LT help
 ```
 
-- **Nothing to prepare.** No guard, and no waiting for the user. A command that needs the tablet turns it on (in under a minute, or in several on a very busy Mac), and the tablet turns itself off after 10 minutes without a command. So leave out `start`, `stop` and `adb`, and never kill the emulator.
-- **Give each command time:** your shell's longest limit (10 minutes), or run it in the background. On a calm Mac a text takes about 40 seconds, and a film of two minutes up to 3 minutes. On a busy Mac each can take several times as long.
+- **Nothing to prepare.** No guard, and no waiting for the user. A command that needs the tablet turns it on (in under a minute, or in several on a very busy computer), and the tablet turns itself off after 10 minutes without a command. So leave out `start`, `stop` and `adb`, and never kill the emulator.
+- **Give each command time:** your shell's longest limit (10 minutes), or run it in the background. On a calm Mac a text takes about 40 seconds, and a film of two minutes up to 3 minutes. On a busy or slow computer each can take several times as long.
 - **One command at a time.** The next one waits for its turn, 5 minutes at most, and then ends with `BUSY`: try again later.
 - Exit status: 0 ok, 1 refused or failed, 2 usage error. After a failure, `error.code` says why and `error.action` what to do. `error.stop: true` means stop the whole batch and tell the user.
 - Name a chat by `--chat "Title"`: its whole title, exactly as LINE shows it. Where you don't know that, or two chats have it, use `--id @shopid` (official accounts start with `@`) or `--link https://line.me/ti/p/...`. Then a send also needs `--expect-title "Title"`: nothing goes out when the chat that opens has another title.
@@ -103,8 +103,26 @@ LT send-files --chat "Sample Print Shop" --file "$DIR/quote.pdf" --file "$DIR/fi
 | Code | Do |
 |---|---|
 | `CHAT_NOT_FOUND` | No chat, friend or group has exactly this title. `details.seen` lists the titles that the search showed: take the right one from there. |
-| `TABLET_SIGNED_OUT` | LINE is signed out on the tablet, as it does with a device that is not used for long. Run `LT sign-in` in the background. It prints a link at once and goes on running: give the user that link. It opens on this Mac only, and shows a code to scan with LINE on the phone. The command ends once that is done, and until then no other one can use the tablet. Never sign in another way, and never choose "Main device": that would take the account off the phone. |
-| `TABLET_FAILED`, `TIMEOUT` | Mostly a very busy Mac. Try again, a send with the same key: when the first try may have gone out, it is refused (`HALTED`). |
-| `TABLET_SCREEN` | LINE showed something that the tool does not know. Try again with `--log-dir`: `details.screenshot` is then a picture of it. If it comes again, the tool needs a change. |
+| `TABLET_SIGNED_OUT` | LINE is signed out on the tablet, as it does with a device that is not used for long. Run `LT sign-in` in the background. It prints a link at once and goes on running: give the user that link. It opens on this computer only, and shows a code to scan with LINE on the phone. The command ends once that is done, and until then no other one can use the tablet. Never sign in another way, and never choose "Main device": that would take the account off the phone. |
+| `TABLET_FAILED`, `TIMEOUT` | Mostly a very busy computer. Try again, a send with the same key: when the first try may have gone out, it is refused (`HALTED`). |
+| `TABLET_SCREEN` | LINE showed something that the tool does not know. Try again with `--log-dir`: `details.screenshot` is then a picture of it. If it comes again, run `LT stop` first. If it still comes, the tool needs a change. |
+
+## On Linux and Windows
+
+`line-tablet` works there as on a Mac, once it is set up (`README.md`, under "The virtual tablet"). `line-desktop` doesn't run there.
+
+- **No message has gone out from there yet** (30 December 2026). So `send-text` and `send-files` refuse without `--experimental`. The first one on such a computer goes to the user's Keep Memo chat, with the user's approval: the user looks at it on the phone. Once it is right there, use `--experimental` for approved messages too.
+- **No chat has been read there yet either.** Compare the first ones with the phone.
+- **The sign-in link opens on that computer only.** `README.md` says how to open it from another one, for a server for example.
+- **On Windows a message comes from `--text-file` only,** and the file has to be UTF-8. In Windows PowerShell that takes `-Encoding utf8`.
+
+In PowerShell:
+
+```powershell
+function LT { node "$HOME\.agents\skills\line-desktop\bin\line-tablet" @args }
+Set-Content -Encoding utf8 "$job\_private\reply-07.txt" $text
+LT send-text --id "@shopid" --expect-title "Sample Print Shop" --text-file "$job\_private\reply-07.txt" `
+  --key "job-sample-shop-reply-07" --log-dir "$job\_private\line" --experimental   # an ID with @ needs its quotes
+```
 
 All codes and actions are in `lib/errors.js`, and how the tablet works is in `README.md`.

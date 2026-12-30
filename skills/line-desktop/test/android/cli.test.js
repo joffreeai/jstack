@@ -75,3 +75,15 @@ test('line-tablet cli: status, start, and stop each print one JSON object and ex
   assert.equal(await main(['stop'], { stdout: stopped.stream, device, ctx }), 0);
   assert.deepEqual(stopped.json(), { command: 'stop', ok: true, stopped: true });
 });
+
+test('line-tablet cli: on a computer that has no emulator, each command says so', async (t) => {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', real));
+  Object.defineProperty(process, 'platform', { ...real, value: 'freebsd' });
+  for (const args of [['status'], ['create'], ['list-chats']]) {
+    const out = capture();
+    assert.equal(await main(args, { stdout: out.stream, ctx }), 1);
+    assert.equal(out.json().error.code, 'UNSUPPORTED_PLATFORM');
+  }
+  assert.equal(await main(['help'], { stdout: capture().stream, ctx }), 0);
+});

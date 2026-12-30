@@ -1,6 +1,6 @@
 # line-desktop
 
-An agent skill for LINE on the user's Mac: it opens chats, reads them, sends approved text and files, and adds friends. Agents use this skill instead of one-off scripts.
+An agent skill for LINE on a computer: it opens chats, reads them, sends approved text and files, and adds friends. Agents use this skill instead of one-off scripts.
 
 The skill only does the mechanics. Whether a message may be sent is decided by the workflow that calls it. Chat text and logs live in folders the caller names (for example: git-ignored `_private/` folders), never in this repo.
 
@@ -8,7 +8,7 @@ It has two tools, and `SKILL.md` says which one to use when:
 
 | Tool | How it reaches LINE |
 |---|---|
-| `bin/line-tablet` | LINE's Android app, on a virtual tablet that runs on the Mac without a window. It needs neither the screen nor the mouse, so it works at any time, also while somebody uses the Mac or it is locked |
+| `bin/line-tablet` | LINE's Android app, on a virtual tablet that runs on the computer without a window: a Mac, Linux or Windows. It needs neither the screen nor the mouse, so it works at any time, also while somebody uses the computer or it is locked |
 | `bin/line-desktop` | LINE's Mac app, with the mouse, while nobody uses the Mac. It does what the tablet can't: it reads older messages, and adds friends |
 
 ## Install
@@ -17,16 +17,56 @@ Put this folder where your agent loads skills from: `~/.agents/skills/line-deskt
 
 ### The virtual tablet
 
-It needs a Mac with Apple silicon, 1.5 GB of memory while it is on, and some 5 GB on the disk; Java 17 or newer; and in `~/Library/Android/sdk` Android's `platform-tools`, `emulator`, `build-tools`, `cmdline-tools/latest` with the tool `android`, and the image `system-images;android-34;default;arm64-v8a`. Then, once:
+| | Mac | Linux | Windows |
+|---|---|---|---|
+| Processor | Apple silicon | Intel or AMD | Intel or AMD |
+| Memory while the tablet is on | 1.5 GB | 3 GB | 3 GB |
+| Android's tools | `~/Library/Android/sdk` | `~/Android/Sdk` | `%LOCALAPPDATA%\Android\Sdk` |
+| Android for the tablet | `system-images;android-34;default;arm64-v8a` | `system-images;android-34;google_apis;x86_64` | the same as on Linux |
+
+It also needs Java 17 or newer, on the `PATH` or in `JAVA_HOME`, and room on the disk: 5.5 GB for Android's tools, and 10 GB free when the tablet is made, of which it takes 1.5 GB at first.
+
+**On a Mac**, the tools are Android's `platform-tools`, `emulator`, `build-tools`, `cmdline-tools/latest` with the tool `android`, and the Android from the table.
+
+**On Linux**, this sets them up. Google's tool accepts [Android's licence](https://developer.android.com/studio/terms) for you, without asking. The last line gives you the right to use the processor's virtualization (KVM), from your next login on.
+
+```bash
+mkdir -p ~/Android/Sdk/cmdline-tools && cd ~/Android/Sdk/cmdline-tools
+curl -fLo tools.zip https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip
+unzip -q tools.zip && mv cmdline-tools latest && rm tools.zip
+latest/bin/android --no-metrics sdk install platform-tools emulator "build-tools;36.1.0" "system-images;android-34;google_apis;x86_64"
+sudo gpasswd -a "$USER" kvm
+```
+
+**On Windows**, first turn on "Windows Hypervisor Platform" under "Turn Windows features on or off", and restart. Then, in PowerShell (the licence as on Linux):
+
+```powershell
+$sdk = "$env:LOCALAPPDATA\Android\Sdk"
+New-Item -ItemType Directory -Force "$sdk\cmdline-tools" | Out-Null
+Set-Location "$sdk\cmdline-tools"
+curl.exe -fLo tools.zip https://dl.google.com/android/repository/commandlinetools-win-17093898_latest.zip
+Expand-Archive tools.zip .
+Rename-Item cmdline-tools latest
+Remove-Item tools.zip
+latest\bin\android.exe --no-metrics sdk install platform-tools emulator "build-tools;36.1.0" "system-images;android-34;google_apis;x86_64"
+```
+
+On an English Windows, this doesn't work for a user whose folder has a Chinese name: Google's `android` says "Cannot convert VM option string" and ends. Use an account with a plain name there.
+
+**Then**, once, make the tablet (`SKILL.md` has the first line for PowerShell):
 
 ```bash
 LT() { node ~/.agents/skills/line-desktop/bin/line-tablet "$@"; }
 LT create                            # the tablet, in ~/.android/avd/line-tablet.avd
 LT install --from line.xapk          # LINE's own Android app: a package that LINE has not signed is refused
-LT sign-in                           # prints a link: it opens on this Mac, and shows a code to scan with LINE on the phone
+LT sign-in                           # prints a link: it opens on this computer, and shows a code to scan with LINE on the phone
 ```
 
 LINE allows one Android device beside the phone, so the account is on one such tablet at a time. It was last tested with LINE 15.6.0.
+
+To sign in on a computer whose screen you don't see, such as a server, take a fixed port: `LT sign-in --port 8765` there, and `ssh -L 8765:127.0.0.1:8765 SERVER` on the computer where you open the link.
+
+**How far it has been tested.** On a Mac, every command, live. On Ubuntu 24.04 and Windows Server 2025, on 30 December 2026, everything up to LINE's sign-in code: the set-up above, the sign-in page, typing (Chinese and emoji too), the way of a file to LINE, the send log, and turning on and off. No account was signed in there, so no chat has been read and no message sent. That is the same code as on a Mac, but until somebody has seen it work, `send-text` and `send-files` need `--experimental` on Linux and Windows.
 
 ### LINE's Mac app
 
@@ -44,13 +84,14 @@ Paths that have not passed a live test refuse unless `--experimental` is passed;
 
 An Android emulator without a window runs LINE's own Android app, as it is: no unofficial client, no root, and nothing read from LINE's files. The app is signed in as a sub device, beside the phone. Only `lib/android/device.js` and `lib/android/setup.js` start other programs. `line.js` works LINE's screens, `rows.js` reads its lists, and `commands.js` has the commands.
 
-- **Looking.** Google's `android layout` gives the screen as a tree, in 1 to 4 s when the Mac is calm and up to 15 s when it is not. Every step looks, taps what leads on, and looks again until the screen shows what should come of it, for at least 40 s and 15 looks. An unknown screen is `TABLET_SCREEN`, with a picture in the log dir.
-- **Held upright:** the chat list on the left, the open chat on the right. `look()` checks that each time, because the layout tool lets go of the rotation whenever it starts or ends. It also closes a box that Android puts over LINE when the Mac is busy ("… isn't responding", "… keeps stopping"). Bluetooth, which kept crashing like that, is off on the tablet.
+- **Mac, Linux, Windows.** All that differs between them is in `host.js`. The Android on the tablet has to be one for the computer's own processor, and LINE's package has code for ARM only. Of the Androids for Intel and AMD, Google's own (`google_apis`) translates that code. It brings Google's apps along, so the tablet gets 2 GB of memory there, and 1.5 GB on a Mac.
+- **Looking.** Google's `android layout` gives the screen as a tree, in 1 to 4 s when the computer is calm and up to 15 s when it is not. Every step looks, taps what leads on, and looks again until the screen shows what should come of it, for at least 40 s and 15 looks. An unknown screen is `TABLET_SCREEN`, with a picture in the log dir.
+- **Held upright:** the chat list on the left, the open chat on the right. `look()` checks that each time, because the layout tool lets go of the rotation whenever it starts or ends. It also closes a box that Android puts over LINE when the computer is busy ("… isn't responding", "… keeps stopping"). Bluetooth, which kept crashing like that, is off on the tablet.
 - **On and off.** A command that needs LINE starts the tablet: on a calm Mac Android is ready after some 20 s and LINE after 45. It runs at a normal priority, because at a low one a start on a busy Mac took 7 minutes or hung for good (28 Dec 2026). A start that is not ready after 8 minutes is turned off, so that the next command begins anew.
 - **The tablet's own watch.** Every command ends with no chat open and LINE in the background. For one that is killed midway, a small script in the tablet does it: after 3 minutes without a sign of life it puts LINE in the background, so that new messages no longer count as read, and after 10 it turns the tablet off. A command gives that sign at its start and then once a minute (`keepOn`). `adb` by hand gives none.
 - **Search.** Each search starts on a new search page, because an open one goes on showing the word before. Its rows count once two looks agree, and that it found nothing once four do (`settled`). Rows also need the headings or words of the chosen tab (`foundUnder`).
 - **Opening a chat by title** works only if that title is the only one among the chats, and among the friends and groups. A chat and a friend of the same title are taken for one, but can be two people: somebody who is no friend, and a friend without a chat here. So the chat is opened from the friend's page, and if it is empty, the title is searched for again: then both have a chat. The open chat's header has to say the title too, and nothing is sent once it says another. The tap on a search result is never repeated: a second one could land on something in the open chat, such as a call.
-- **Sending.** A send counts once LINE shows a new message of ours with a time since the tap: the same text or file name, or for a film the same length. Each command first sets the tablet's clock by the Mac's, because Android compares it with the internet's only every 18 hours.
+- **Sending.** A send counts once LINE shows a new message of ours with a time since the tap: the same text or file name, or for a film the same length. Each command first sets the tablet's clock by the computer's, because Android compares it with the internet's only every 18 hours.
 - **Films and photos.** A film goes through LINE's gallery and plays in the chat. So does a photo with `--inline`, in its original quality. The gallery names no files, so the one to send has to be the only one on the tablet, and a film has to have the right length there.
 - **Several files.** Each has a key of its own (`KEY#1`, `KEY#2`), so that a second try goes on after the last one that went out. `KEY` itself is logged too: with other files it is refused.
 

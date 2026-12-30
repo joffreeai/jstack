@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
-import { sendTextCommand } from '../lib/commands/send-text.js';
+import { loadText, sendTextCommand } from '../lib/commands/send-text.js';
 import { keyState, readHalt, readRecords } from '../lib/sendlog.js';
 import { FakeUI, awakeProbe, makeCtx, tempDir } from './helpers/fake-ui.js';
 
@@ -162,4 +164,19 @@ test('the lock: a second command while one runs is BUSY', () => {
   };
   sendTextCommand(ctx, { chat: 'Keep Memo', text: 'Hi', key: 'k1', logDir });
   assert.equal(inner, 'tried');
+});
+
+test('a text file that is not in UTF-8 is refused, so nobody gets a garbled message', () => {
+  const textFile = path.join(tempDir('text'), 'reply.txt');
+  const text = '早安 ☀️\nsecond line';
+  const load = (bytes) => {
+    fs.writeFileSync(textFile, bytes);
+    return loadText({ textFile });
+  };
+  assert.equal(load(text), text);
+  assert.equal(load(`\ufeff${text.replace('\n', '\r\n')}\r\n`), text, 'as Notepad on Windows can write it');
+  const utf16 = Buffer.from(`\ufeff${text}`, 'utf16le'); // Windows PowerShell's `>`
+  const big5 = Buffer.from([0xa6, 0xad, 0xa6, 0x77]); // its Set-Content, on a Windows in Chinese
+  for (const bytes of [utf16, big5]) assert.throws(() => load(bytes), { code: 'USAGE', message: 'cannot read --text-file: it is not in UTF-8' });
+  assert.throws(() => loadText({ textFile: `${textFile}.missing` }), { code: 'USAGE', message: 'cannot read --text-file: ENOENT' });
 });

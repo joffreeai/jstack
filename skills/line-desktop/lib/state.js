@@ -7,8 +7,11 @@ import { pidAlive } from './sendlog.js';
 // Machine-local state that is not a log: the UI lock (one command drives LINE at a time)
 // and the input lease (when we last posted a click or key). Timestamps only, no chat data.
 
-export function stateDir() {
-  return process.env.LINE_DESKTOP_STATE_DIR || path.join(os.tmpdir(), 'line-desktop');
+// On macOS and Windows every user has a temporary folder. Linux has one for all, where another user could be first to
+// make this one, and then change what is in it.
+export function stateDir({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
+  const parent = platform === 'linux' ? env.XDG_STATE_HOME || path.join(home, '.local/state') : os.tmpdir();
+  return env.LINE_DESKTOP_STATE_DIR || path.join(parent, 'line-desktop');
 }
 
 export const UI_LOCK_STALE_MS = 10 * 60 * 1000;

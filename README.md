@@ -4,7 +4,7 @@ Agent skills from Joffree AI, with the code and static content that go with them
 
 | Skill | What it does |
 |---|---|
-| [`line-desktop`](skills/line-desktop/) | Reads chats and sends approved texts, files, photos and films in LINE, on a Mac. It has two tools. One works in LINE's Android app on a virtual tablet, at any time, also while you use the Mac or it is locked. The other drives LINE's Mac app with the mouse, for older messages and new friends. |
+| [`line-desktop`](skills/line-desktop/) | Reads chats and sends approved texts, files, photos and films in LINE. It has two tools. One works in LINE's Android app on a virtual tablet, on a Mac, Linux or Windows, at any time, also while you use the computer or it is locked. The other drives LINE's Mac app with the mouse, for older messages and new friends. |
 
 ## Use a skill
 
@@ -13,7 +13,7 @@ Copy its folder to where your agent loads skills from:
 - `~/.claude/skills/<name>` for Claude Code;
 - `~/.agents/skills/<name>` for Codex, OpenCode, Pi and Antigravity.
 
-Each skill's own `README.md` says what else it needs. For `line-desktop`: macOS and Node 24, then Android's command-line tools and Java 17 for the virtual tablet, or LINE for Mac and Xcode's command line tools for the Mac app.
+Each skill's own `README.md` says what else it needs. For `line-desktop`: Node 24, then Android's command-line tools and Java 17 for the virtual tablet, or a Mac with LINE for Mac and Xcode's command line tools for the Mac app.
 
 ## About this repository
 

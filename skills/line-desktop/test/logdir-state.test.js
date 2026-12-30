@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT, prepareLogDir, stampedName } from '../lib/logdir.js';
-import { acquireUiLock, readLease, writeLease } from '../lib/state.js';
+import { acquireUiLock, readLease, stateDir, writeLease } from '../lib/state.js';
 import { tempDir } from './helpers/fake-ui.js';
 
 test('a log dir inside the line-desktop repo is refused', () => {
@@ -43,6 +44,14 @@ test('a stubbed git decides too (no git needed)', () => {
 
 test('stamped file names sort by time and carry no chat names', () => {
   assert.equal(stampedName('read', 'txt', new Date('2026-11-13T10:20:30.456Z')), 'read-20261113T102030-456Z.txt');
+});
+
+test('the state folder is one that no other user of the computer can write to', () => {
+  const on = (platform, env = {}) => stateDir({ platform, env, home: '/home/me' });
+  for (const platform of ['darwin', 'win32']) assert.equal(on(platform), path.join(os.tmpdir(), 'line-desktop'));
+  assert.equal(on('linux'), path.join('/home/me', '.local/state/line-desktop'));
+  assert.equal(on('linux', { XDG_STATE_HOME: '/state' }), path.join('/state', 'line-desktop'));
+  for (const platform of ['darwin', 'linux', 'win32']) assert.equal(on(platform, { LINE_DESKTOP_STATE_DIR: '/mine' }), '/mine');
 });
 
 test('UI lock: one holder at a time; a dead holder is replaced', () => {

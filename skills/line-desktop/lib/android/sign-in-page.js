@@ -1,14 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 
-// The page the user opens on this Mac to sign the tablet in. It works the tablet only while the page
+// The page the user opens on this computer to sign the tablet in. It works the tablet only while the page
 // is open and visible: nothing runs, and no code is asked for, until somebody looks at it.
 
 export const TIMES = {
   looking: 6000, // the page asks every second; quiet for this long means nobody is looking
   peek: 5000, // after that, only a look every so often whether LINE is signed in by now
   stopTablet: 5 * 60_000,
-  giveUp: 60_000, // the tablet has not answered for this long
+  giveUp: 120_000, // the tablet has not answered, or has had no internet, for this long
   linger: 15_000,
   firstTick: 200,
   tick: 700,
@@ -40,12 +40,12 @@ const PAGE = `<!doctype html>
 <ol><li>On your iPhone, open LINE and tap the scan icon in the search box.</li>
 <li>Scan the code on this page, then tap <b>Log in</b>.</li>
 <li>If your iPhone asks for a number, type the one that appears here.</li></ol>
-<p class="soft">Your iPhone stays the main device, and LINE on your Mac stays signed in. Your iPhone may call the tablet “Android SDK built for arm64”.</p>
+<p class="soft">Your iPhone stays the main device, and LINE on your computer stays signed in. Your iPhone may call the tablet “Android SDK built for arm64” or “sdk_gphone64_x86_64”.</p>
 <p class="soft">If LINE refuses: on the iPhone, turn on Settings &gt; Account &gt; Allow login.</p></section>
 <figure id="box"></figure>
 </main><script>
 const box = document.getElementById('box'), main = document.getElementById('main'), words = document.getElementById('words');
-const STARTING = 'Starting the tablet. This takes about half a minute, or a few minutes when the Mac is busy.';
+const STARTING = 'Starting the tablet. This takes about half a minute, or a few minutes when the computer is busy.';
 let shown = '', over = false;
 const say = (html) => { if (shown !== html) { box.innerHTML = '<div id="say">' + html + '</div>'; shown = html } };
 async function look() {
@@ -72,7 +72,7 @@ async function poll() { try { await look() } finally { if (!over) setTimeout(pol
 say(STARTING); poll();
 </script></body></html>`;
 
-// Serves the page on this Mac only. Resolves with the last view once LINE is signed in. Tests pass
+// Serves the page on this computer only. Resolves with the last view once LINE is signed in. Tests pass
 // their own times, and a signal that closes the page.
 export function serveSignIn(
   signIn,

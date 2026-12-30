@@ -8,7 +8,7 @@ import { LineError } from '../../lib/errors.js';
 import { REPO_ROOT } from '../../lib/logdir.js';
 import { readRecords } from '../../lib/sendlog.js';
 import { FakeLine } from '../helpers/fake-line.js';
-import { tempDir } from '../helpers/fake-tablet.js';
+import { HOSTS, tempDir } from '../helpers/fake-tablet.js';
 import { writeFilm } from '../helpers/film.js';
 
 // line-tablet's commands from the command line to the fake LINE. All chats are invented.
@@ -249,6 +249,34 @@ test('send-text: what is wrong with the command line is said before the tablet i
   for (const [args, code] of cases) assert.equal((await run('send-text', ...args)).error.code, code, args.join(' '));
   assert.equal((await run('read', '--chat', 'Lee', '--last', '0')).exit, 2);
   assert.equal((await run('list-chats', '--limit', '501')).exit, 2);
+  assert.equal(tablet.called('start'), 0);
+});
+
+test('on Linux and Windows: everything but a send, which needs --experimental until one has been seen to go out from there', async () => {
+  for (const host of [HOSTS.linux, HOSTS.windows]) {
+    const { tablet, logDir, run } = setup({ host });
+    const [, file] = files('reply.txt');
+    const text = ['send-text', '--chat', 'Lee', '--text-file', file, '--log-dir', logDir];
+    const card = ['send-files', '--chat', 'Lee', ...files('card.png'), '--log-dir', logDir];
+    assert.equal((await run('list-chats')).chats.length, 3);
+    assert.equal((await run('read', '--chat', 'Lee')).messages.length, 1);
+    for (const [i, send] of [text, card].entries()) {
+      assert.equal((await run(...send, '--dry-run')).result, 'dry-run');
+      const looks = tablet.calls.length;
+      const { error } = await run(...send, '--key', `k${i}`);
+      assert.deepEqual([error.code, error.details, tablet.calls.length], ['EXPERIMENTAL', { unverified: 'sendOffMac' }, looks]);
+      assert.equal((await run(...send, '--key', `k${i}`, '--experimental')).result, 'sent');
+    }
+    assert.deepEqual(tablet.sent.map(({ kind }) => kind), ['text', 'file']);
+  }
+});
+
+test('on Windows a message comes from a file only: the shells there can change one on the command line', async () => {
+  const { tablet, logDir, run } = setup({ host: HOSTS.windows, running: false });
+  for (const more of [['--dry-run'], ['--experimental', '--key', 'k1', '--log-dir', logDir]]) {
+    const { error } = await run('send-text', '--chat', 'Lee', '--text', 'Hi', ...more);
+    assert.deepEqual([error.code, /--text-file/.test(error.message)], ['USAGE', true]);
+  }
   assert.equal(tablet.called('start'), 0);
 });
 

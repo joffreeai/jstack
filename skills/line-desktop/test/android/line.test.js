@@ -740,6 +740,14 @@ test('sendFile: through Android\'s window to the outbox, whatever folder it show
   }
 });
 
+test('sendFile: through Google\'s copy of that window too, as the tablet on Linux and Windows has it', () => {
+  const { tablet, line, commit } = chatWith([]);
+  tablet.picker = { app: 'com.google.android.documentsui', storage: 'sdk_gphone64_x86_64' };
+  tablet.putFile('/x/quote.pdf', 'quote.pdf');
+  line.sendFile({ name: 'quote.pdf', size: 1000 }, commit);
+  assert.deepEqual(tablet.sent, [{ to: 'Lee', kind: 'file', text: 'quote.pdf' }]);
+});
+
 test('sendFile: a dry run, or a question about something else, is answered with Cancel', () => {
   const dry = chatWith([]);
   dry.tablet.putFile('/x/quote.pdf', 'quote.pdf');

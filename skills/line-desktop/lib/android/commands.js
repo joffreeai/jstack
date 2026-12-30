@@ -83,7 +83,16 @@ export async function read(ctx, opts) {
   });
 }
 
+// So far messages have gone out only from a Mac.
+function requireSeenLive({ device }, opts) {
+  if (device.host.name !== 'macOS' && !opts.dryRun) requireVerified(opts, 'sendOffMac');
+}
+
 export async function sendText(ctx, opts) {
+  requireSeenLive(ctx, opts);
+  if (ctx.device.host.name === 'Windows' && opts.text !== undefined) {
+    throw new LineError('USAGE', 'on Windows give the message with --text-file: PowerShell takes the quotation marks out of --text, and Git Bash can take it for a path');
+  }
   const target = targetOf(opts);
   requireExpectTitle(target, opts, 'send-text');
   const text = loadText(opts);
@@ -104,6 +113,7 @@ export async function sendText(ctx, opts) {
 // long for that, and with --inline a photo shows there. Of several files, each has a key of its own (KEY#1,
 // KEY#2, …), so that a second try with the same key goes on after the last one that went out.
 export async function sendFiles(ctx, opts) {
+  requireSeenLive(ctx, opts);
   const target = targetOf(opts);
   requireExpectTitle(target, opts, 'send-files');
   const { files } = loadFiles(opts.file);

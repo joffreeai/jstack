@@ -10,8 +10,8 @@ import { createTablet, installLine, startAndWait } from './setup.js';
 import { serveSignIn } from './sign-in-page.js';
 import { SignIn } from './sign-in.js';
 
-export const USAGE = `line-tablet: read and send in LINE, through its Android app on a virtual tablet on this Mac. It works
-at any time, also while somebody uses the Mac or it is locked. Every command prints one JSON object.
+export const USAGE = `line-tablet: read and send in LINE, through its Android app on a virtual tablet on this computer. It
+works at any time, also while somebody uses the computer or it is locked. Every command prints one JSON object.
 
   list-chats   [--query TEXT ...] [--limit N]   the newest chats, or what LINE's search finds; opens none
   read         TARGET [--last N] [--screenshot --log-dir D]
@@ -35,14 +35,16 @@ photo shows there.
 One command works at a time: the next one waits for its turn, up to 5 minutes. --log-dir also gets a picture of the
 screen when something goes wrong.
 The tablet has only the messages since two weeks before it was signed in.
-Not verified live yet, so it needs --experimental: add-friend without --until-popup.
+On Windows a message comes from --text-file, because the shells there can change one given with --text.
+Not verified live yet, so it needs --experimental: add-friend without --until-popup, and on Linux and Windows
+also send-text and send-files, except with --dry-run.
 Exit status: 0 ok, 1 refused or failed (see error.code), 2 usage error.`;
 
 const text = { type: 'string' };
 const flag = { type: 'boolean' };
 const many = { type: 'string', multiple: true };
 const target = { chat: text, id: text, link: text, 'expect-title': text };
-const send = { ...target, 'log-dir': text, key: text, 'dry-run': flag };
+const send = { ...target, 'log-dir': text, key: text, 'dry-run': flag, experimental: flag };
 
 const LOCK_MS = 24 * 60 * 60 * 1000; // a lock is stale only when its process is gone: a big upload can take an hour
 const TURN_S = 300; // how long a command waits for the one before it
@@ -120,7 +122,7 @@ function takeTurn({ stateDir, now, sleep }, command) {
   }
 }
 
-export async function main(argv, { stdout = process.stdout, device = new Device(), ctx = defaultContext() } = {}) {
+export async function main(argv, { stdout = process.stdout, device, ctx = defaultContext() } = {}) {
   const [name, ...rest] = argv;
   if (!name || name === 'help' || name === '--help') {
     stdout.write(`${USAGE}\n`);
@@ -130,6 +132,7 @@ export async function main(argv, { stdout = process.stdout, device = new Device(
   let lock;
   try {
     const { spec, opts } = parse(name, rest);
+    device ??= new Device();
     if (spec.touches) lock = takeTurn(ctx, `line-tablet ${name}`);
     result = await spec.run({ ...ctx, device }, opts);
   } catch (e) {

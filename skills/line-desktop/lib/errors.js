@@ -5,7 +5,7 @@ export const CODES = {
   USAGE: { action: 'Fix the command line: `help` lists the options.' },
   EXPERIMENTAL: {
     action:
-      'This path has not passed a live test on the user\'s Mac yet (details.unverified says which). Use a verified path, such as read --ocr; pass --experimental only for a test the user approved.',
+      'This path has not passed a live test yet (details.unverified says which). Use a verified one, such as read --ocr on the Mac; pass --experimental only for a test the user approved.',
   },
 
   // guard
@@ -191,24 +191,27 @@ export const CODES = {
 
   // the virtual tablet (line-tablet)
   TABLET_TOOLS_MISSING: { action: 'Android\'s command-line tools are not where this tool looks for them (details in the message). Install them, or set ANDROID_HOME.' },
+  TABLET_START_FAILED: {
+    action:
+      'The virtual tablet did not start. The end of details.said is why, in the emulator\'s own words. If it is about hardware acceleration, KVM or a hypervisor, README.md says how to turn that on, under "The virtual tablet".',
+  },
   TABLET_FAILED: {
     action:
-      'The virtual tablet did not do what it was told (details), as can happen when the Mac is very busy: try again. If it repeats, run `line-tablet stop` first; the next command starts the tablet anew.',
+      'The virtual tablet did not do what it was told (details), as can happen when the computer is very busy: try again. If it repeats, run `line-tablet stop` first; the next command starts the tablet anew.',
   },
   TABLET_NO_LINE: { action: 'LINE is not installed on the virtual tablet. Install it first.' },
-  TABLET_OFFLINE: { action: 'Check that the Mac is online. If it is, run `line-tablet stop`: the next command starts the tablet again.' },
-  TABLET_SIGNED_OUT: { stop: true, action: 'Run `line-tablet sign-in` and give the user its link: it opens on this Mac, and shows a code to scan with LINE on the phone.' },
+  TABLET_OFFLINE: { action: 'Check that the computer is online. If it is, run `line-tablet stop`: the next command starts the tablet again.' },
+  TABLET_SIGNED_OUT: { stop: true, action: 'Run `line-tablet sign-in` and give the user its link: it opens on this computer, and shows a code to scan with LINE on the phone.' },
   TABLET_SCREEN: {
     action:
-      'LINE on the tablet showed a screen this tool does not know. With --log-dir, details.screenshot is a picture of it: look at it, then try again. If it repeats, lib/android/line.js needs a change.',
+      'LINE on the tablet showed a screen this tool does not know. With --log-dir, details.screenshot is a picture of it: look at it, then try again. If it repeats, run `line-tablet stop` first. If it still repeats, lib/android/line.js needs a change.',
   },
   TABLET_EXISTS: {
     action:
       'The virtual tablet already exists and was left untouched so an existing LINE sign-in is not lost. Remove it by hand only if you mean to start over.',
   },
   TABLET_IMAGE_MISSING: {
-    action:
-      'The Android 34 arm64-v8a system image is not installed. Run `~/Library/Android/sdk/cmdline-tools/latest/bin/android --no-metrics sdk install "system-images;android-34;default;arm64-v8a"` and accept the licence, then try again.',
+    action: 'The Android system for the tablet is not installed. Run the command in details.install, which accepts Android\'s licence without asking, then try again.',
   },
   LINE_PACKAGE_REFUSED: {
     action:
@@ -220,7 +223,10 @@ export const CODES = {
   HELPER_BUILD_FAILED: { action: 'Install the Xcode command line tools (xcode-select --install), then try again.' },
   HELPER_FAILED: { action: 'The native helper failed. Run the command again; if it repeats, report the details.' },
   TIMEOUT: { action: 'LINE did not answer in time. Check that it is responsive, then try again.' },
-  UNSUPPORTED_PLATFORM: { action: 'line-desktop drives LINE on macOS only.' },
+  UNSUPPORTED_PLATFORM: {
+    action:
+      'This tool can\'t run here. line-desktop drives LINE\'s Mac app, so it needs a Mac. line-tablet needs a Mac with Apple silicon, or Linux or Windows on an Intel or AMD processor.',
+  },
   INTERRUPTED: { action: 'The command was stopped by a signal. Check LINE on screen before trying again.' },
 };
 

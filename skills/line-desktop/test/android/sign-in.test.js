@@ -284,11 +284,44 @@ test('SignIn: an empty screen of LINE is a start that takes long, until it takes
   for (let i = 0; i < MAX_OPENS; i++) assert.equal(signIn.step().step, 'starting');
   assert.equal(signIn.step().step, 'look');
   assert.equal(device.called('openLine'), 0, 'it is open already');
+  assert.equal(device.called('keepOn'), MAX_OPENS + 1, 'or the tablet would turn itself off meanwhile');
 
   device.windows = qrWindow('00:20');
   assert.equal(signIn.step().step, 'code');
   device.windows = lineWindow([]);
   assert.equal(signIn.step().step, 'starting');
+});
+
+test('SignIn: LINE is not opened before the tablet has internet', () => {
+  const device = new FakeDevice({ running: true, booted: true, online: false, windows: qrWindow('00:20') });
+  const signIn = new SignIn(device);
+  for (let i = 0; i < 3; i++) assert.throws(() => signIn.step(), { code: 'TABLET_OFFLINE' });
+  assert.deepEqual([device.called('openLine'), device.scale], [0, 1]);
+
+  device.online = true;
+  assert.deepEqual([signIn.step().step, signIn.step().step], ['starting', 'code']);
+  assert.equal(device.called('openLine'), 1);
+});
+
+test('SignIn: when LINE has lost the internet, it is started anew once that is back', () => {
+  const device = new FakeDevice({ running: true, booted: true, windows: qrWindow('00:20') });
+  const signIn = new SignIn(device);
+  assert.deepEqual([signIn.step().step, signIn.step().step], ['starting', 'code']);
+
+  device.online = false;
+  device.windows = lineWindow([
+    ...qrWindow('00:12')[0].content,
+    uiNode({ text: 'A network error occurred. Please check your connection and try again.', bounds: [100, 200, 500, 260] }),
+    uiNode({ text: 'OK', bounds: [240, 300, 360, 340], center: [300, 320] }),
+  ]);
+  assert.equal(signIn.step().step, 'new-code');
+  assert.deepEqual([device.called('endLine'), device.taps()], [1, []]);
+  assert.throws(() => signIn.step(), { code: 'TABLET_OFFLINE' });
+
+  device.online = true;
+  device.windows = qrWindow('00:29');
+  assert.deepEqual([signIn.step().step, signIn.step().step], ['starting', 'code']);
+  assert.deepEqual([device.called('endLine'), device.called('openLine')], [1, 2]);
 });
 
 test('SignIn: missing LINE throws TABLET_NO_LINE', () => {

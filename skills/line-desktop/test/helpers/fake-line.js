@@ -12,7 +12,6 @@ import { FakeDevice, uiNode } from './fake-tablet.js';
 //   friends:  { title, members }, friends and groups; one without a chat gets one when it is opened
 //   accounts: what a line://ti/p/ link leads to: { REST: { name, friend, official } }
 
-const PICKER = 'com.android.documentsui';
 const CHATS = [0, 78, 320, 1160];
 const RESULTS = [0, 126, 800, 1220];
 const space = (height) => ({ height, draw: () => [] }); // above the first row of a list, and below its last one
@@ -44,7 +43,8 @@ export class FakeLine extends FakeDevice {
     this.page = 'away';
     this.offsets = {};
     this.outbox = [];
-    this.lastFolder = 'Recent'; // where Android's window opens
+    this.picker = { app: 'com.android.documentsui', storage: 'Android SDK built for arm64' }; // Android's window, and what it calls the tablet
+    this.lastFolder = 'Recent'; // where it opens
     this.otherPictures = 0; // on the tablet besides the outbox
     this.looks = 0;
     this.seconds = 0;
@@ -190,7 +190,7 @@ export class FakeLine extends FakeDevice {
     this.lists = [];
     if (this.box) return [['android', this.drawBox()]];
     if (this.hangs || this.page === 'away') return [];
-    if (this.folder) return [[PICKER, this.drawPicker()]];
+    if (this.folder) return [[this.picker.app, this.drawPicker()]];
     if (this.question) return [[LINE_PACKAGE, this.drawQuestion()], [LINE_PACKAGE, this.drawChats()]];
     const pages = { list: () => this.drawChats(), search: () => this.drawSearch(), chat: () => this.drawChat(), login: () => [el('login', [300, 900, 500, 960])] };
     const content = (pages[this.page] ?? (() => this.drawAccount()))();
@@ -435,7 +435,8 @@ export class FakeLine extends FakeDevice {
   // Android's window: the folder last used, or one level after the other from its list of places.
   drawPicker() {
     const row = (text, i, tap) => el('title', [100, 200 + i * 60, 600, 240 + i * 60], { text, tap });
-    const into = { places: ['Android SDK built for arm64'], 'Android SDK built for arm64': ['Movies', 'Download'], Download: ['line-send'] };
+    const { storage } = this.picker;
+    const into = { places: [storage], [storage]: ['Movies', 'Download'], Download: ['line-send'] };
     const places = el('', [10, 30, 60, 70], { desc: 'Show roots', tap: () => (this.folder = 'places') });
     if (this.folder === 'line-send') {
       const pick = (name) => () => Object.assign(this, { folder: null, question: name });

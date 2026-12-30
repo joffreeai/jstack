@@ -14,9 +14,11 @@ export function loadText(opts) {
   let raw = opts.text;
   if (opts.textFile !== undefined) {
     try {
-      raw = fs.readFileSync(opts.textFile, 'utf8');
+      // A file in another encoding, as some of Windows' own tools write it, is an error and not a garbled message.
+      raw = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(opts.textFile));
     } catch (e) {
-      throw new LineError('USAGE', `cannot read --text-file: ${e.code ?? e.message}`);
+      const isOther = e.code === 'ERR_ENCODING_INVALID_ENCODED_DATA';
+      throw new LineError('USAGE', `cannot read --text-file: ${isOther ? 'it is not in UTF-8' : (e.code ?? e.message)}`);
     }
   }
   const text = normalizeText(raw);

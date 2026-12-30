@@ -3,13 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { AVD, CONSOLE_PORT, Device, LINE_PACKAGE, SCREEN } from '../../lib/android/device.js';
-import { fillRect, makePicture, rawScreencap, tempDir } from '../helpers/fake-tablet.js';
+import { HOSTS, fillRect, makePicture, rawScreencap, tempDir } from '../helpers/fake-tablet.js';
 
 const QEMU = '/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless';
 
-function makeDevice(t, handler, { launch } = {}) {
+function makeDevice(t, handler, { launch, host = HOSTS.mac } = {}) {
   const sdk = tempDir('sdk');
   const state = tempDir('state');
+  fs.mkdirSync(path.join(sdk, 'emulator'));
+  fs.writeFileSync(path.join(sdk, `emulator/emulator${host.exe}`), '');
   t.after(() => {
     fs.rmSync(sdk, { recursive: true, force: true });
     fs.rmSync(state, { recursive: true, force: true });
@@ -26,7 +28,7 @@ function makeDevice(t, handler, { launch } = {}) {
       launches.push({ file, args, opts });
       return { pid: 54321, unref() {} };
     });
-  const device = new Device({ sdk, state, run, launch: fakeLaunch });
+  const device = new Device({ host: { ...host, sdk }, state, run, launch: fakeLaunch });
   return { device, sdk, state, calls, launches };
 }
 
@@ -52,9 +54,11 @@ test('Device builds exact command lines for adb, shell, power, screen, and LINE 
   assert.equal(launches.length, 1);
   assert.equal(launches[0].file, path.join(sdk, 'emulator/emulator'));
   assert.deepEqual(launches[0].args.slice(0, 4), ['-avd', AVD, '-port', String(CONSOLE_PORT)]);
+  assert.equal(launches[0].args[launches[0].args.indexOf('-gpu') + 1], 'host');
   assert.ok(launches[0].args.includes('-no-window'));
   assert.ok(launches[0].args.includes('-no-snapshot'));
   assert.ok(launches[0].args.includes('-lowram'));
+  assert.equal(launches[0].args[launches[0].args.indexOf('-memory') + 1], '1536');
   assert.equal(fs.readFileSync(path.join(state, 'tablet.pid'), 'utf8'), '54321');
   assert.equal(fs.statSync(path.join(state, 'tablet.pid')).mode & 0o777, 0o600);
 
@@ -86,12 +90,11 @@ test('Device builds exact command lines for adb, shell, power, screen, and LINE 
   assert.match(cfgShell, /settings put global animator_duration_scale 0/);
   assert.match(cfgShell, /settings put global heads_up_notifications_enabled 0/);
   assert.match(cfgShell, /settings put secure long_press_timeout 600000/);
-  assert.match(cfgShell, /svc bluetooth disable/);
-  assert.match(cfgShell, /cmd alarm set-timezone Asia\/Taipei/);
+  assert.match(cfgShell, /svc bluetooth disable$/);
 
   device.installApks(['/tmp/base.apk', '/tmp/arm64.apk']);
   assert.deepEqual(calls.at(-1).args, ['-s', `emulator-${CONSOLE_PORT}`, 'install-multiple', '-r', '/tmp/base.apk', '/tmp/arm64.apk']);
-  assert.equal(calls.at(-1).opts.timeout, 300_000);
+  assert.equal(calls.at(-1).opts.timeout, 600_000);
 
   on = true;
   assert.equal(device.start(), false);
@@ -128,14 +131,14 @@ test('stop() ends the process of a tablet that does not hear it, but only when i
   for (const [log, isEnded] of [['INFO | Android emulator version\n', true], ['INFO | Boot completed in 16058 ms\n', false], [null, false]]) {
     let isOn = true;
     const { device, state, calls } = makeDevice(t, (file) => {
-      if (file === '/bin/kill') isOn = false;
+      if (file === '/bin/sh') isOn = false;
       return { status: 0, stdout: file === '/bin/ps' && isOn ? `${QEMU}\n` : '\n', stderr: '' };
     });
     fs.writeFileSync(path.join(state, 'tablet.pid'), '54321');
     if (log) fs.writeFileSync(path.join(state, 'tablet.log'), log);
     if (isEnded) assert.equal(device.stop({ timeoutMs: 1 }), true);
     else assert.throws(() => device.stop({ timeoutMs: 1 }), { code: 'TIMEOUT' });
-    assert.deepEqual(calls.filter(({ file }) => file === '/bin/kill').map(({ args }) => args), isEnded ? [['-9', '54321']] : [], String(log));
+    assert.deepEqual(calls.filter(({ file }) => file === '/bin/sh').map(({ args }) => args), isEnded ? [['-c', 'kill -9 54321']] : [], String(log));
   }
 });
 
@@ -443,4 +446,68 @@ test('isRunning() goes by the name of the process, and otherwise by what adb lis
     comm = name;
     assert.equal(device.isRunning(), false, name);
   }
+});
+
+test('on Linux and Windows: the same tablet, with that system\'s own names and programs', (t) => {
+  const cases = {
+    linux: {
+      runs: ['/sdk/emulator/emulator\n', '/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64-headless\n'],
+      others: ['', '/usr/bin/some-emulator-tool\n', '/opt/other/emulator-ui\n'],
+    },
+    windows: {
+      runs: ['"emulator.exe","54321","Console","1","36,524 K"\r\n', '"qemu-system-x86_64-headless.exe","54321","Services","0","1,836,524 K"\r\n'],
+      others: ['INFO: No tasks are running which match the specified criteria.\r\n', '"some-emulator.exe","54321","Console","1","9,000 K"\r\n'],
+    },
+  };
+  for (const [name, { runs, others }] of Object.entries(cases)) {
+    const host = HOSTS[name];
+    let shown = '';
+    const is = ([file, args], call) => call.file === file && call.args.join(' ') === args.join(' ');
+    const { device, sdk, state, calls, launches } = makeDevice(
+      t,
+      (file, args) => {
+        if (is(host.end('54321'), { file, args })) shown = others[0];
+        return { status: 0, stdout: is(host.nameOf('54321'), { file, args }) ? shown : '', stderr: '' };
+      },
+      { host },
+    );
+
+    assert.equal(device.start(), true);
+    const [{ file, args, opts }] = launches;
+    assert.equal(file, path.join(sdk, `emulator/emulator${host.exe}`));
+    assert.deepEqual(args.slice(-4), ['-memory', '2048', '-gpu', 'auto']);
+    assert.equal(opts.windowsHide, true, 'no window of the console on Windows');
+
+    for (const line of runs) {
+      shown = line;
+      assert.equal(device.isRunning(), true, line);
+      assert.ok(is(host.nameOf('54321'), calls.at(-1)), 'adb was not needed');
+      assert.equal(calls.at(-1).opts.windowsHide, true);
+    }
+    for (const line of others) {
+      shown = line;
+      assert.equal(device.isRunning(), false, line);
+      assert.equal(calls.at(-1).file, path.join(sdk, `platform-tools/adb${host.exe}`));
+    }
+
+    shown = runs[0];
+    fs.writeFileSync(path.join(state, 'tablet.log'), 'INFO | Android emulator version\n');
+    assert.equal(device.stop({ timeoutMs: 1 }), true);
+    assert.equal(calls.filter((call) => is(host.end('54321'), call)).length, 1);
+  }
+});
+
+test('lastWords() gives the last lines that the emulator has said, whole and without colours', (t) => {
+  const { device, state } = makeDevice(t);
+  assert.deepEqual(device.lastWords(), ['']);
+  const lines = Array.from({ length: 20 }, (_, i) => `INFO | line ${i}`);
+  fs.writeFileSync(path.join(state, 'tablet.log'), lines.map((line) => `\u001b[0;39m${line}\r\n`).join(''));
+  assert.deepEqual(device.lastWords(), lines.slice(8));
+});
+
+test('start() says so when the emulator is not installed', (t) => {
+  const { device, sdk, launches } = makeDevice(t);
+  fs.rmSync(path.join(sdk, 'emulator'), { recursive: true });
+  assert.throws(() => device.start(), { code: 'TABLET_TOOLS_MISSING', message: `not found: ${path.join(sdk, 'emulator/emulator')}` });
+  assert.deepEqual(launches, []);
 });

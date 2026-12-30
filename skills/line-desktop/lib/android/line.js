@@ -14,7 +14,7 @@ import { LOGIN } from './sign-in.js';
 // Every step looks at the screen, taps what leads on, and looks again until the screen shows what
 // should come of it. LINE is in English there, so the words below are LINE's.
 
-const PICKER = 'com.android.documentsui'; // Android's own window for choosing a file
+const PICKERS = ['com.android.documentsui', 'com.google.android.documentsui']; // Android's own window for choosing a file
 
 const ID = {
   chats: 'chat_list_recycler_view',
@@ -115,7 +115,8 @@ function towardsOutbox(screen) {
   const window = inPicker(screen);
   if (!window.length) return byText(allById(screen, ID.attachItem), 'Files') ?? attachButton(screen);
   const row = (name) => byText(allById(window, 'title'), name);
-  return row('line-send') ?? row('Download') ?? row(/^Android SDK/) ?? byDesc(window, 'Show roots');
+  const storage = row(/^(Android SDK|sdk_gphone)/); // the tablet's own, under the name of its model
+  return row('line-send') ?? row('Download') ?? storage ?? byDesc(window, 'Show roots');
 }
 
 // Whether a tab of the search says that it found nothing. "Friends" can offer to look for a LINE ID instead.
@@ -172,7 +173,7 @@ export class Line {
     const box = elements(windows, 'android');
     const button = byId(box, 'aerr_wait') ?? byId(box, 'aerr_close');
     if (button) this.device.tap(button.center);
-    return [...elements(windows, LINE_PACKAGE), ...elements(windows, PICKER).map((e) => ({ ...e, picker: true }))];
+    return [...elements(windows, LINE_PACKAGE), ...PICKERS.flatMap((name) => elements(windows, name)).map((e) => ({ ...e, picker: true }))];
   }
 
   // Looks until `find` returns something, and returns that. Meanwhile it taps what `next` returns, and
